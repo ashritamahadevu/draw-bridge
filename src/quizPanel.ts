@@ -1120,6 +1120,11 @@ function getWebviewHtml(
         row.appendChild(up); row.appendChild(down); row.appendChild(lbl);
         answerAreaEl.appendChild(row);
       });
+    } else if (kind === "debug") {
+      var note = document.createElement("p");
+      note.className = "lock-note";
+      note.textContent = "A bug is in the editor. Fix that code, then press Submit.";
+      answerAreaEl.appendChild(note);
     } else if (kind === "multiple-choice" && Array.isArray(payload.options) && payload.options.length) {
       var fs = document.createElement("fieldset"); fs.className = "mcq-fieldset";
       var leg = document.createElement("legend"); leg.className = "mcq-legend";
@@ -1257,6 +1262,14 @@ function getWebviewHtml(
   function collectSubmit() {
     validationMsgEl.textContent = "";
 
+    if (currentKind === "debug") {
+      setGoblinState(URI_SLEEP, false);
+      showScreen("screen-loading");
+      var debugCaption = document.getElementById("loading-caption");
+      if (debugCaption) debugCaption.textContent = "Checking your fix…";
+      vscode.postMessage({ type: "submit", answer: "" });
+      return;
+    }
     if (currentKind === "ordering") {
       var order = Array.from(answerAreaEl.querySelectorAll("[data-index]")).map(function (r) {
         return parseInt(r.dataset.index, 10);

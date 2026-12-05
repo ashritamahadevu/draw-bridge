@@ -418,9 +418,27 @@ async function captureFixture(t: import("node:test").TestContext, first: Generat
 function debugEditor(original: string) {
   let text = original;
   const editor = {
-    document: { uri: { fsPath: "/project/app.ts" }, getText: () => text, positionAt: (index: number) => new Position(0, index) },
-    edit: async (callback: (builder: { replace: (range: unknown, value: string) => void }) => void) => {
-      callback({ replace: (_range, value) => { text = value; } }); return true;
+    document: {
+      uri: { fsPath: "/project/app.ts" },
+      getText: () => text,
+      get lineCount() { return Math.max(1, text.split("\n").length); },
+      lineAt(line: number) {
+        const value = text.split("\n")[line] ?? "";
+        return { range: { end: new Position(line, value.length) } };
+      },
+      positionAt: (index: number) => new Position(0, index),
+    },
+    edit: async (callback: (builder: {
+      replace: (range: unknown, value: string) => void;
+      insert: (position: unknown, value: string) => void;
+      delete: (range: unknown) => void;
+    }) => void) => {
+      callback({
+        replace: (_range, value) => { text = value; },
+        insert: (_position, value) => { text += value; },
+        delete: () => { text = ""; },
+      });
+      return true;
     },
   };
   vscodeWindow.visibleTextEditors.push(editor); return editor;
@@ -457,6 +475,20 @@ for (const [question, submit, expectedScore] of [
     assert.equal(getStats(f.context as never).passRate, 0.5);
   });
 }
+
+test("debug question plants a bug when the generated code is not in the file", async t => {
+  const f = await captureFixture(t, debugQuestion);
+  const editor = debugEditor("");
+  const gate = runComprehensionGate(original, f.context as never, "javascript", { source: "agent", filePath: "/project/app.ts" });
+  await waitUntil(() => panels.length === 1);
+  panels[0].fromWebview({ type: "ready" });
+  await waitUntil(() => editor.document.getText() === debugQuestion.buggyCode || panels[0].feedback().length > 0);
+  assert.equal(editor.document.getText(), debugQuestion.buggyCode);
+  assert.equal(panels[0].questions().at(-1)?.kind, "debug");
+  panels[0].fromWebview({ type: "cancel" });
+  assert.equal(await gate, false);
+  assert.equal(editor.document.getText(), "");
+});
 
 for (const action of ["cancel", "bypass", "explain"] as const) {
   test(`walkthrough debug ${action} is recorded locally and in dashboard without affecting mastery`, async t => {

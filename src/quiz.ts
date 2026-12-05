@@ -121,6 +121,8 @@ type DebugPlant = {
   editor: vscode.TextEditor;
   range: vscode.Range;
   original: string;
+  /** The snippet was inserted only for this question, into a file that did not contain it. */
+  temporary: boolean;
   dispose: () => void;
 };
 
@@ -817,21 +819,64 @@ export async function runSession(
 }
 
 async function beginDebug(
-  meta: GateMeta | undefined,
+  meta: { editor?: vscode.TextEditor; filePath?: string; range?: vscode.Range; lock?: DocumentLock } | undefined,
   original: string,
   buggy: string,
 ): Promise<DebugPlant | undefined> {
-  if (!buggy.trim()) {
+  if (!buggy.trim() || !original.trim()) {
     return undefined;
   }
-  const editor = meta?.editor ?? vscode.window.visibleTextEditors.find((item) => {
+  let editor = meta?.editor ?? vscode.window.visibleTextEditors.find((item) => {
     return meta?.filePath !== undefined && item.document.uri.fsPath === meta.filePath;
   });
+  if (!editor && meta?.filePath) {
+    try {
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(meta.filePath));
+      editor = await vscode.window.showTextDocument(doc, { preview: false, preserveFocus: true });
+    } catch {
+      // A new file is removed before the check. Open a buffer that holds the
+      // generated code so the bug still has somewhere to land.
+      try {
+        const doc = await vscode.workspace.openTextDocument({ content: original });
+        editor = await vscode.window.showTextDocument(doc, { preview: false, preserveFocus: true });
+      } catch {
+        editor = undefined;
+      }
+    }
+  }
   if (!editor) {
     return undefined;
   }
   meta?.lock?.pause();
-  const startRange = meta?.range ?? findSnippetRange(editor.document, original);
+  let temporary = false;
+  let startRange = findSnippetRange(editor.document, original);
+  if (!startRange && meta?.range && meta.editor?.document === editor.document) {
+    startRange = meta.range;
+  }
+  if (!startRange) {
+    // General checks remove the generated code before the question. Put that
+    // code back just long enough to plant the bug, and remove it if the
+    // question is closed or failed.
+    const end = editor.document.lineAt(Math.max(0, editor.document.lineCount - 1)).range.end;
+    const prefix = editor.document.getText().length === 0 || editor.document.getText().endsWith("\n")
+      ? ""
+      : "\n";
+    state.suppressEditGuard = true;
+    let inserted = false;
+    try {
+      inserted = await editor.edit((builder) => {
+        builder.insert(end, prefix + original);
+      });
+    } finally {
+      state.suppressEditGuard = false;
+    }
+    if (!inserted) {
+      meta?.lock?.resume();
+      return undefined;
+    }
+    temporary = true;
+    startRange = findSnippetRange(editor.document, original);
+  }
   if (!startRange) {
     meta?.lock?.resume();
     return undefined;
@@ -864,6 +909,7 @@ async function beginDebug(
       return live;
     },
     original,
+    temporary,
     dispose() {
       subscription.dispose();
     },
@@ -877,7 +923,11 @@ async function restoreDebug(plant: DebugPlant | undefined): Promise<void> {
   state.suppressEditGuard = true;
   try {
     await plant.editor.edit((builder) => {
-      builder.replace(plant.range, plant.original);
+      if (plant.temporary) {
+        builder.delete(plant.range);
+      } else {
+        builder.replace(plant.range, plant.original);
+      }
     });
   } finally {
     state.suppressEditGuard = false;
