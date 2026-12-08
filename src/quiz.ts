@@ -18,6 +18,7 @@ import { gradedScore, logReview, misconceptionsFor, rememberCheck } from "./memo
 import { addAttempt, saveMisgradeReport } from "./store";
 import type { AttemptOutcome, AttemptRecord, AttemptSource, CriterionVerdict, GeneratedQuestion } from "./types";
 import { sameCode } from "./debugCode";
+import { canRunDebugLocally, runDebugCases } from "./debugRun";
 import type { DocumentLock } from "./documentLock";
 import { createQuizPanel, type QuizAction, type QuizView } from "./quizPanel";
 import { newDashboardCheckId } from "./dashboard/service";
@@ -445,8 +446,20 @@ async function runComprehensionGateBody(
       if (question.kind === "debug" && debug) {
         assessed = true;
         const actual = debug.editor.document.getText(debug.range);
-        lastScoreOverride = sameCode(actual, snippet) ? 1 : 0;
-        if (sameCode(actual, snippet)) {
+        const graded = await gradeDebugEdit(context, question, actual, lang, snippet);
+        lastScoreOverride = graded.score;
+        lastMisconception = graded.misconception;
+        if (graded.ungraded) {
+          await recordAttempt(false, "ungraded");
+          view.showFeedback({
+            message: "Grading failed, so this answer was not scored. Try again, or bypass.",
+            passed: false,
+            allowDispute: false,
+            allowNextQuestion: false,
+          });
+          continue;
+        }
+        if (graded.passed) {
           debug.dispose();
           meta?.lock?.resume();
           await recordAttempt(true, "pass", undefined, 1);
@@ -454,9 +467,17 @@ async function runComprehensionGateBody(
           return true;
         }
         followups += 1;
-        lastFeedback = "That is not the original behavior yet. Keep editing the code in the editor.";
+        lastFeedback = graded.missed.length > 0
+          ? graded.missed.map((item) => item.text).join(" ")
+          : "That is not the original behavior yet. Keep editing the code in the editor.";
         if (followups <= maxFollowups) {
-          view.showFeedback({ message: lastFeedback, allowDispute: true, allowNextQuestion: followups < maxFollowups });
+          view.showFeedback({
+            message: lastFeedback,
+            missed: graded.missed,
+            allowDispute: true,
+            passed: false,
+            allowNextQuestion: followups < maxFollowups,
+          });
           continue;
         }
         await restoreDebug(debug);
@@ -714,6 +735,7 @@ export async function runSession(
     let ungraded = false;
     let score = 0;
     let misconception = "";
+    let missed: { text: string; evidence?: string }[] = [];
     if (question.kind === "multiple-choice") {
       passed = gradeMcq(question, action.selectedIndex ?? -1);
       score = passed ? 1 : 0;
@@ -733,13 +755,23 @@ export async function runSession(
           view.close();
           return retry.type !== "cancel";
         }
-        passed = sameCode(plant.editor.document.getText(plant.range), input.snippet);
+        const graded = await gradeDebugEdit(
+          context,
+          question,
+          plant.editor.document.getText(plant.range),
+          input.language ?? "",
+          input.snippet,
+        );
+        passed = graded.passed;
+        ungraded = graded.ungraded;
+        misconception = graded.misconception;
+        missed = graded.missed;
         if (!passed) {
           await restoreDebug(plant);
         } else {
           plant.dispose();
         }
-        score = passed ? 1 : 0;
+        score = graded.score;
       }
     } else {
       const res = await judge({
@@ -807,13 +839,63 @@ export async function runSession(
       view.showFeedback({
         message: ungraded
           ? "Grading failed, so this answer was not scored."
-          : "Not quite. The next question is coming, or try to remember this one.",
+          : missed.length > 0
+            ? missed.map((item) => item.text).join(" ")
+            : "Not quite. The next question is coming, or try to remember this one.",
+        missed,
         passed: false,
       });
     }
   }
   view.close();
   return !failed;
+}
+
+async function gradeDebugEdit(
+  context: vscode.ExtensionContext,
+  question: GeneratedQuestion,
+  edited: string,
+  language: string,
+  original: string,
+): Promise<{
+  passed: boolean;
+  ungraded: boolean;
+  score: number;
+  missed: { text: string; evidence?: string }[];
+  misconception: string;
+}> {
+  const cases = question.debugCases ?? [];
+  if (cases.length >= 2 && canRunDebugLocally(language)) {
+    const run = await runDebugCases(edited, language, cases);
+    if (run.kind === "ran") {
+      const missed = run.results.filter((item) => !item.passed).map((item) => ({
+        text: cases.find((entry) => entry.id === item.id)?.explanation ?? "This case failed.",
+        evidence: item.evidence,
+      }));
+      const passed = missed.length === 0;
+      return { passed, ungraded: false, score: passed ? 1 : 0, missed, misconception: "" };
+    }
+  }
+  if (cases.length >= 2) {
+    const res = await judge({
+      context,
+      snippet: original,
+      language,
+      question,
+      studentAnswer: edited,
+    });
+    if (res.kind === "no_decision") {
+      return { passed: false, ungraded: true, score: 0, missed: [], misconception: "" };
+    }
+    const passed = aggregate(question.criteria, res.verdicts, getNonCriticalPassFraction()).outcome === "pass";
+    const missed = res.verdicts.filter((item) => item.verdict === "fail").map((item) => ({
+      text: cases.find((entry) => entry.id === item.id)?.explanation ?? item.evidence,
+      evidence: item.evidence,
+    }));
+    return { passed, ungraded: false, score: passed ? 1 : 0, missed, misconception: res.misconception ?? "" };
+  }
+  const passed = sameCode(edited, original);
+  return { passed, ungraded: false, score: passed ? 1 : 0, missed: [], misconception: "" };
 }
 
 async function beginDebug(

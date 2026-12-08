@@ -3007,9 +3007,183 @@ function sameCode(actual, expected) {
   return actual.replace(/\s+$/g, "") === expected.replace(/\s+$/g, "");
 }
 
+// src/debugRun.ts
+var import_node_worker_threads = require("node:worker_threads");
+var CASE_TIMEOUT_MS = 800;
+var IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+var JS = /* @__PURE__ */ new Set(["javascript", "js", "mjs", "cjs", "jsx"]);
+var TS = /* @__PURE__ */ new Set(["typescript", "ts", "tsx", "mts", "cts"]);
+var WORKER_SOURCE = `
+const { parentPort, workerData } = require("node:worker_threads");
+const vm = require("node:vm");
+
+function sameValue(actual, expected) {
+  if (Object.is(actual, expected)) return true;
+  try { return JSON.stringify(actual) === JSON.stringify(expected); }
+  catch { return false; }
+}
+
+function prepare(source) {
+  return source.replace(/^\\s*export\\s+(?=function\\b|const\\b|class\\b|async\\b)/gm, "");
+}
+
+try {
+  let source = prepare(workerData.source);
+  if (workerData.strip) {
+    source = require("node:module").stripTypeScriptTypes(source, { mode: "strip" });
+  }
+  const names = workerData.names;
+  const body = source + "\\n;return {" + names.map((name) =>
+    name + ": typeof " + name + " === \\"function\\" ? " + name + " : undefined"
+  ).join(",") + "};";
+  const script = new vm.Script("(function(){\\n" + body + "\\n})()", { timeout: ${CASE_TIMEOUT_MS} });
+  const fns = script.runInNewContext({}, { timeout: ${CASE_TIMEOUT_MS} });
+  const results = workerData.cases.map((item) => {
+    const fn = fns && fns[item.fn];
+    if (typeof fn !== "function") {
+      return { id: item.id, passed: false, evidence: "The function was not found." };
+    }
+    try {
+      const actual = fn(...item.args);
+      if (actual instanceof Promise) {
+        return { id: item.id, passed: false, evidence: "The call returned a promise." };
+      }
+      const passed = sameValue(actual, item.expected);
+      return {
+        id: item.id,
+        passed,
+        evidence: passed ? "" : "This call did not return the expected result.",
+      };
+    } catch {
+      return { id: item.id, passed: false, evidence: "This call threw." };
+    }
+  });
+  parentPort.postMessage({ ok: true, results });
+} catch (err) {
+  parentPort.postMessage({ ok: false, reason: err instanceof Error ? err.message : String(err) });
+}
+`;
+function canStripTypeScript() {
+  try {
+    const mod = require("node:module");
+    return typeof mod.stripTypeScriptTypes === "function";
+  } catch {
+    return false;
+  }
+}
+function canRunDebugLocally(language) {
+  const lang = language.trim().toLowerCase();
+  if (JS.has(lang))
+    return true;
+  return TS.has(lang) && canStripTypeScript();
+}
+function isJsonValue(value) {
+  if (value === void 0)
+    return false;
+  try {
+    JSON.stringify(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function parseDebugCases(raw) {
+  if (!Array.isArray(raw))
+    return [];
+  const cases = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item))
+      continue;
+    const obj = item;
+    const id = typeof obj.id === "string" ? obj.id.trim() : "";
+    const fn = typeof obj.fn === "string" ? obj.fn.trim() : "";
+    const explanation = typeof obj.explanation === "string" ? obj.explanation.trim() : "";
+    if (!id || !IDENTIFIER.test(fn) || !explanation || !Array.isArray(obj.args))
+      continue;
+    if (!obj.args.every(isJsonValue) || !isJsonValue(obj.expected))
+      continue;
+    cases.push({ id, fn, args: obj.args, expected: obj.expected, explanation });
+    if (cases.length === 4)
+      break;
+  }
+  return cases;
+}
+function criteriaFromCases(cases, provided) {
+  return cases.map((item) => {
+    const found = provided.find((criterion) => criterion.id === item.id);
+    return found ?? { id: item.id, text: item.explanation, hint: item.explanation, critical: true };
+  });
+}
+function runDebugCases(source, language, cases) {
+  if (!canRunDebugLocally(language) || cases.length === 0) {
+    return Promise.resolve({ kind: "unavailable" });
+  }
+  const names = [...new Set(cases.map((item) => item.fn))];
+  return new Promise((resolve2) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled)
+        return;
+      settled = true;
+      resolve2(value);
+    };
+    let worker;
+    try {
+      worker = new import_node_worker_threads.Worker(WORKER_SOURCE, {
+        eval: true,
+        workerData: {
+          source,
+          strip: TS.has(language.trim().toLowerCase()),
+          names,
+          cases: cases.map((item) => ({ id: item.id, fn: item.fn, args: item.args, expected: item.expected }))
+        },
+        resourceLimits: { maxOldGenerationSizeMb: 32 }
+      });
+    } catch {
+      finish({ kind: "unavailable" });
+      return;
+    }
+    const timer = setTimeout(() => {
+      void worker.terminate();
+      finish({
+        kind: "ran",
+        results: cases.map((item) => ({ id: item.id, passed: false, evidence: "The code timed out." }))
+      });
+    }, CASE_TIMEOUT_MS + 400);
+    worker.once("message", (message) => {
+      clearTimeout(timer);
+      void worker.terminate();
+      if (!message || message.ok !== true) {
+        finish({
+          kind: "ran",
+          results: cases.map((item) => ({
+            id: item.id,
+            passed: false,
+            evidence: "The code could not run."
+          }))
+        });
+        return;
+      }
+      finish({ kind: "ran", results: message.results });
+    });
+    worker.once("error", () => {
+      clearTimeout(timer);
+      void worker.terminate();
+      finish({ kind: "unavailable" });
+    });
+  });
+}
+async function retainSatisfiedCases(source, language, cases) {
+  const run = await runDebugCases(source, language, cases);
+  if (run.kind !== "ran")
+    return "unavailable";
+  const passed = new Set(run.results.filter((item) => item.passed).map((item) => item.id));
+  return cases.filter((item) => passed.has(item.id));
+}
+
 // src/llm.ts
-var PROMPT_VERSION = "v3";
-var PARSER_VERSION = "v1";
+var PROMPT_VERSION = "v4";
+var PARSER_VERSION = "v2";
 var FETCH_TIMEOUT_MS = 6e4;
 var JUDGE_TEMPERATURE = 0;
 var SNIPPET_MAX_CHARS = 8e3;
@@ -3196,12 +3370,17 @@ function parseGeneratedPayload(rawText, mode) {
     if (!buggyCode.trim()) {
       throw new Error("Debug question needs buggyCode.");
     }
+    const debugCases = parseDebugCases(obj.cases ?? obj.debugCases);
+    if (debugCases.length < 2) {
+      throw new Error("Debug question needs at least two cases.");
+    }
     return {
       kind: "debug",
       question,
       referenceAnswer,
-      criteria: [],
+      criteria: criteriaFromCases(debugCases, criteria),
       buggyCode,
+      debugCases,
       conceptTags,
       flagged
     };
@@ -3274,12 +3453,17 @@ Rubric authoring (free-text only): ship 1-3 atomic criteria. One critical criter
     return `${sharedRules}
 
 Introduce ONE small behavior bug into the code. Do not describe the fix in the question.
+Also write 2 to 4 cases that the original code already satisfies. Each case calls one function in the snippet with JSON arguments and a JSON expected result.
+The explanation points at where to look and must not state the expected return value or the correct behavior.
+Give each case a criterion with the same id. The criterion hint is that explanation.
 Return STRICT JSON only:
 {
   "kind": "debug",
   "question": string,
   "referenceAnswer": string,
   "buggyCode": string,
+  "cases": [{ "id": string, "fn": string, "args": [], "expected": json, "explanation": string }],
+  "criteria": [{ "id": string, "text": string, "hint": string, "critical": true }],
   "conceptTags": string[],
   "flagged": boolean
 }
@@ -3358,6 +3542,17 @@ function buildJudgePrompt(snippet, language, question, studentAnswer) {
   const wrappedAnswer = `<student_answer>
 ${studentAnswer}
 </student_answer>`;
+  const cases = question.debugCases ?? [];
+  const caseBlock = cases.length === 0 ? "" : `
+<debug_cases>${JSON.stringify(cases.map((item) => ({
+    id: item.id,
+    fn: item.fn,
+    args: item.args,
+    expected: item.expected,
+    explanation: item.explanation
+  })))}</debug_cases>
+Score only the criterion ids above. Each criterion matches one stored case. Do not invent tests.
+A case passes only when the edited code would produce that case's expected result.`;
   return `${JUDGE_POLICY}
 
 <code language="${language}">
@@ -3366,6 +3561,7 @@ ${code}
 <question>${question.question}</question>
 <reference_answer>${question.referenceAnswer}</reference_answer>
 <criteria>${criteriaJson}</criteria>
+${caseBlock}
 ${wrappedAnswer}
 
 Return JSON only:
@@ -3705,9 +3901,23 @@ async function runGenerateOnce(context, params) {
     }
     buggy = fallback;
   }
+  let debugCases = parsed.debugCases ?? [];
+  let criteria = parsed.criteria;
+  if (canRunDebugLocally(params.language)) {
+    const kept = await retainSatisfiedCases(original, params.language, debugCases);
+    if (kept !== "unavailable") {
+      if (kept.length < 2) {
+        throw new Error("Debug cases are not satisfied by the original code.");
+      }
+      debugCases = kept;
+      criteria = criteriaFromCases(kept, criteria);
+    }
+  }
   return {
     ...parsed,
     buggyCode: buggy,
+    debugCases,
+    criteria,
     referenceAnswer: original,
     question: parsed.question + "\n\nEdit the code in the editor. Make the smallest change that restores the original behavior."
   };
@@ -5803,8 +6013,20 @@ async function runComprehensionGateBody(snippet, context, language, meta) {
       if (question.kind === "debug" && debug) {
         assessed = true;
         const actual = debug.editor.document.getText(debug.range);
-        lastScoreOverride = sameCode(actual, snippet) ? 1 : 0;
-        if (sameCode(actual, snippet)) {
+        const graded = await gradeDebugEdit(context, question, actual, lang, snippet);
+        lastScoreOverride = graded.score;
+        lastMisconception = graded.misconception;
+        if (graded.ungraded) {
+          await recordAttempt(false, "ungraded");
+          view.showFeedback({
+            message: "Grading failed, so this answer was not scored. Try again, or bypass.",
+            passed: false,
+            allowDispute: false,
+            allowNextQuestion: false
+          });
+          continue;
+        }
+        if (graded.passed) {
           debug.dispose();
           meta?.lock?.resume();
           await recordAttempt(true, "pass", void 0, 1);
@@ -5812,9 +6034,15 @@ async function runComprehensionGateBody(snippet, context, language, meta) {
           return true;
         }
         followups += 1;
-        lastFeedback = "That is not the original behavior yet. Keep editing the code in the editor.";
+        lastFeedback = graded.missed.length > 0 ? graded.missed.map((item) => item.text).join(" ") : "That is not the original behavior yet. Keep editing the code in the editor.";
         if (followups <= maxFollowups) {
-          view.showFeedback({ message: lastFeedback, allowDispute: true, allowNextQuestion: followups < maxFollowups });
+          view.showFeedback({
+            message: lastFeedback,
+            missed: graded.missed,
+            allowDispute: true,
+            passed: false,
+            allowNextQuestion: followups < maxFollowups
+          });
           continue;
         }
         await restoreDebug(debug);
@@ -6038,6 +6266,7 @@ async function runSession(context, input) {
     let ungraded = false;
     let score = 0;
     let misconception = "";
+    let missed = [];
     if (question.kind === "multiple-choice") {
       passed = gradeMcq(question, action.selectedIndex ?? -1);
       score = passed ? 1 : 0;
@@ -6057,13 +6286,23 @@ async function runSession(context, input) {
           view.close();
           return retry.type !== "cancel";
         }
-        passed = sameCode(plant.editor.document.getText(plant.range), input.snippet);
+        const graded = await gradeDebugEdit(
+          context,
+          question,
+          plant.editor.document.getText(plant.range),
+          input.language ?? "",
+          input.snippet
+        );
+        passed = graded.passed;
+        ungraded = graded.ungraded;
+        misconception = graded.misconception;
+        missed = graded.missed;
         if (!passed) {
           await restoreDebug(plant);
         } else {
           plant.dispose();
         }
-        score = passed ? 1 : 0;
+        score = graded.score;
       }
     } else {
       const res = await judge({
@@ -6127,13 +6366,48 @@ async function runSession(context, input) {
     if (!passed) {
       failed = true;
       view.showFeedback({
-        message: ungraded ? "Grading failed, so this answer was not scored." : "Not quite. The next question is coming, or try to remember this one.",
+        message: ungraded ? "Grading failed, so this answer was not scored." : missed.length > 0 ? missed.map((item) => item.text).join(" ") : "Not quite. The next question is coming, or try to remember this one.",
+        missed,
         passed: false
       });
     }
   }
   view.close();
   return !failed;
+}
+async function gradeDebugEdit(context, question, edited, language, original) {
+  const cases = question.debugCases ?? [];
+  if (cases.length >= 2 && canRunDebugLocally(language)) {
+    const run = await runDebugCases(edited, language, cases);
+    if (run.kind === "ran") {
+      const missed = run.results.filter((item) => !item.passed).map((item) => ({
+        text: cases.find((entry) => entry.id === item.id)?.explanation ?? "This case failed.",
+        evidence: item.evidence
+      }));
+      const passed2 = missed.length === 0;
+      return { passed: passed2, ungraded: false, score: passed2 ? 1 : 0, missed, misconception: "" };
+    }
+  }
+  if (cases.length >= 2) {
+    const res = await judge({
+      context,
+      snippet: original,
+      language,
+      question,
+      studentAnswer: edited
+    });
+    if (res.kind === "no_decision") {
+      return { passed: false, ungraded: true, score: 0, missed: [], misconception: "" };
+    }
+    const passed2 = aggregate(question.criteria, res.verdicts, getNonCriticalPassFraction()).outcome === "pass";
+    const missed = res.verdicts.filter((item) => item.verdict === "fail").map((item) => ({
+      text: cases.find((entry) => entry.id === item.id)?.explanation ?? item.evidence,
+      evidence: item.evidence
+    }));
+    return { passed: passed2, ungraded: false, score: passed2 ? 1 : 0, missed, misconception: res.misconception ?? "" };
+  }
+  const passed = sameCode(edited, original);
+  return { passed, ungraded: false, score: passed ? 1 : 0, missed: [], misconception: "" };
 }
 async function beginDebug(meta, original, buggy) {
   if (!buggy.trim()) {

@@ -4,6 +4,7 @@ import { isCliProvider, runCliPrompt } from "./cliRunner";
 import { getApiKey } from "./secrets";
 import { getModel, getNonCriticalPassFraction, getProvider } from "./state";
 import { plantFallbackBug } from "./debugCode";
+import { canRunDebugLocally, criteriaFromCases, parseDebugCases, retainSatisfiedCases } from "./debugRun";
 import type {
   Criterion,
   CriterionVerdict,
@@ -14,8 +15,8 @@ import type {
   QuestionKind,
 } from "./types";
 
-export const PROMPT_VERSION = "v3";
-export const PARSER_VERSION = "v1";
+export const PROMPT_VERSION = "v4";
+export const PARSER_VERSION = "v2";
 
 const FETCH_TIMEOUT_MS = 60_000;
 const JUDGE_TEMPERATURE = 0;
@@ -214,7 +215,7 @@ function normalizeCriterion(raw: unknown, index: number): Criterion | null {
   };
 }
 
-function parseGeneratedPayload(
+export function parseGeneratedPayload(
   rawText: string,
   mode: GradingMode | QuestionKind,
 ): GeneratedQuestion {
@@ -260,12 +261,17 @@ function parseGeneratedPayload(
     if (!buggyCode.trim()) {
       throw new Error("Debug question needs buggyCode.");
     }
+    const debugCases = parseDebugCases(obj.cases ?? obj.debugCases);
+    if (debugCases.length < 2) {
+      throw new Error("Debug question needs at least two cases.");
+    }
     return {
       kind: "debug",
       question,
       referenceAnswer,
-      criteria: [],
+      criteria: criteriaFromCases(debugCases, criteria),
       buggyCode,
+      debugCases,
       conceptTags,
       flagged,
     };
@@ -354,12 +360,17 @@ Rubric authoring (free-text only): ship 1-3 atomic criteria. One critical criter
     return `${sharedRules}
 
 Introduce ONE small behavior bug into the code. Do not describe the fix in the question.
+Also write 2 to 4 cases that the original code already satisfies. Each case calls one function in the snippet with JSON arguments and a JSON expected result.
+The explanation points at where to look and must not state the expected return value or the correct behavior.
+Give each case a criterion with the same id. The criterion hint is that explanation.
 Return STRICT JSON only:
 {
   "kind": "debug",
   "question": string,
   "referenceAnswer": string,
   "buggyCode": string,
+  "cases": [{ "id": string, "fn": string, "args": [], "expected": json, "explanation": string }],
+  "criteria": [{ "id": string, "text": string, "hint": string, "critical": true }],
   "conceptTags": string[],
   "flagged": boolean
 }
@@ -445,6 +456,17 @@ export function buildJudgePrompt(
     })),
   );
   const wrappedAnswer = `<student_answer>\n${studentAnswer}\n</student_answer>`;
+  const cases = question.debugCases ?? [];
+  const caseBlock = cases.length === 0 ? "" : `
+<debug_cases>${JSON.stringify(cases.map((item) => ({
+    id: item.id,
+    fn: item.fn,
+    args: item.args,
+    expected: item.expected,
+    explanation: item.explanation,
+  })))}</debug_cases>
+Score only the criterion ids above. Each criterion matches one stored case. Do not invent tests.
+A case passes only when the edited code would produce that case's expected result.`;
 
   return `${JUDGE_POLICY}
 
@@ -454,6 +476,7 @@ ${code}
 <question>${question.question}</question>
 <reference_answer>${question.referenceAnswer}</reference_answer>
 <criteria>${criteriaJson}</criteria>
+${caseBlock}
 ${wrappedAnswer}
 
 Return JSON only:
@@ -875,9 +898,23 @@ async function runGenerateOnce(
     }
     buggy = fallback;
   }
+  let debugCases = parsed.debugCases ?? [];
+  let criteria = parsed.criteria;
+  if (canRunDebugLocally(params.language)) {
+    const kept = await retainSatisfiedCases(original, params.language, debugCases);
+    if (kept !== "unavailable") {
+      if (kept.length < 2) {
+        throw new Error("Debug cases are not satisfied by the original code.");
+      }
+      debugCases = kept;
+      criteria = criteriaFromCases(kept, criteria);
+    }
+  }
   return {
     ...parsed,
     buggyCode: buggy,
+    debugCases,
+    criteria,
     referenceAnswer: original,
     question: parsed.question + "\n\nEdit the code in the editor. Make the smallest change that restores the original behavior.",
   };

@@ -7,6 +7,17 @@ export type Criterion = {
   optional?: boolean;
   negative?: boolean;
 };
+/** One call written when a debug question is generated. Grading reuses it and does not ask the model for new tests. */
+export type DebugCase = {
+  id: string;
+  /** Identifier of the function to call. */
+  fn: string;
+  args: unknown[];
+  expected: unknown;
+  /** Shown on a miss. Points at the code and does not state the expected return. */
+  explanation: string;
+};
+
 export type GeneratedQuestion = {
   kind: QuestionKind;
   question: string;
@@ -17,6 +28,7 @@ export type GeneratedQuestion = {
   items?: string[];          // ordering, shown shuffled
   correctOrder?: number[];   // ordering, indexes into items
   buggyCode?: string;        // debug: planted in the editor
+  debugCases?: DebugCase[];  // debug: cases fixed at generation time
   conceptTags: string[];
   flagged?: boolean;
 };

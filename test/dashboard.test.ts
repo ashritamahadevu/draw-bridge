@@ -428,7 +428,20 @@ function debugEditor(original: string) {
 
 const original = "function total() { return 6; }";
 const orderingQuestion: GeneratedQuestion = { ...MCQ_QUESTION, kind: "ordering", question: "Order these steps", items: ["one", "two", "three"], correctOrder: [0, 1, 2] };
-const debugQuestion: GeneratedQuestion = { ...MCQ_QUESTION, kind: "debug", question: "Restore the result", buggyCode: "function total() { return 5; }" };
+const debugQuestion: GeneratedQuestion = {
+  ...MCQ_QUESTION,
+  kind: "debug",
+  question: "Restore the result",
+  buggyCode: "function total() { return 5; }",
+  debugCases: [
+    { id: "c1", fn: "total", args: [], expected: 6, explanation: "Check the value total returns." },
+    { id: "c2", fn: "total", args: [], expected: 6, explanation: "The returned number is the whole result." },
+  ],
+  criteria: [
+    { id: "c1", text: "Check the value total returns.", hint: "Check the value total returns.", critical: true },
+    { id: "c2", text: "The returned number is the whole result.", hint: "The returned number is the whole result.", critical: true },
+  ],
+};
 
 for (const [question, submit, expectedScore] of [
   [MCQ_QUESTION, { type: "submit", selectedIndex: 0 }, 0],

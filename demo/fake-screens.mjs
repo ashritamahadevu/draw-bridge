@@ -49,15 +49,36 @@ function page(body) {
   ${style}
   html, body, .app-shell { height: auto !important; overflow: visible !important; }
   .screen { min-height: 0; }
+  .stage { display: flex; align-items: stretch; width: 1280px; background: #1e1e1e; }
+  .stage .app-shell { width: 440px; flex: none; }
+  .editor { flex: 1; min-width: 0; color: #d4d4d4; font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px; }
+  .editor .tab { height: 35px; display: flex; align-items: end; padding: 0 16px; background: #181818; color: #fff; border-bottom: 1px solid #2b2b2b; }
+  .ed-body { padding: 12px 0 24px; }
+  .ed-line { display: flex; line-height: 1.55; }
+  .ed-line .ln { width: 42px; flex: none; text-align: right; padding-right: 16px; color: #858585; }
+  .ed-line code { white-space: pre; }
+  .ed-line.bug-line { background: rgba(255, 90, 90, 0.22); box-shadow: inset 3px 0 0 #e06c75; }
 </style>
 </head>
 <body>
-  <div class="app-shell">${body}</div>
+  ${body}
 </body>
 </html>`;
 }
 
-const question = page(`
+function editor(source, bug) {
+  const lines = source.split("\n").map((line, index) => {
+    const marked = bug && line.includes(bug) ? " bug-line" : "";
+    return `<div class="ed-line${marked}"><span class="ln">${index + 1}</span><code>${line || " "}</code></div>`;
+  }).join("");
+  return `<aside class="editor"><div class="tab">order-totals.ts</div><div class="ed-body">${lines}</div></aside>`;
+}
+
+function questionScreen(prompt, answer, source, bug) {
+  return page(`
+  <div class="stage">
+  ${editor(source, bug)}
+  <div class="app-shell">
   <div class="screen" id="screen-question">
     <img src="${assets.logo}" class="brand-logo-img" alt="">
     <header class="q-meta">
@@ -87,18 +108,56 @@ const question = page(`
       </button>
     </div>
     <div class="question-card">
-      <p class="question-text">${q.question}</p>
-      <div class="answer-area">
-        <fieldset class="mcq-fieldset">
-          <div class="mcq-options">${options(q.options)}</div>
-        </fieldset>
-      </div>
+      <p class="question-text">${prompt}</p>
+      <div class="answer-area">${answer}</div>
       <button type="button" class="submit-pill">Submit!</button>
     </div>
+  </div>
+  </div>
   </div>`);
+}
+
+const code = `function lineSubtotal(line: OrderLine): number {
+  return line.quantity * line.price;
+}
+
+function merchandiseTotal(lines: OrderLine[]): number {
+  return lines.reduce((sum, line) => sum + lineSubtotal(line), 0);
+}
+
+function taxDue(merchandise: number, taxRate: number): number {
+  return merchandise * taxRate;
+}
+
+function orderTotal(lines: OrderLine[], taxRate: number): number {
+  const merchandise = merchandiseTotal(lines);
+  return Math.round((merchandise + taxDue(merchandise, taxRate)) * 100) / 100;
+}`;
+const buggyLine = "return Math.round(merchandise * 100) / 100;";
+const buggy = code.replace(
+  "return Math.round((merchandise + taxDue(merchandise, taxRate)) * 100) / 100;",
+  buggyLine,
+);
+
+const mcq = questionScreen(
+  q.question,
+  `<fieldset class="mcq-fieldset"><div class="mcq-options">${options(q.options)}</div></fieldset>`,
+  code,
+);
+const explain = questionScreen(
+  "Explain what orderTotal(lines, taxRate) returns.",
+  `<textarea id="answer-input" placeholder="Explain in your own words, then press Submit!"></textarea>`,
+  code,
+);
+const decode = questionScreen(
+  "orderTotal no longer adds the tax.<br><br>Edit the code in the editor. Make the smallest change that restores the original behavior.",
+  "",
+  buggy,
+  buggyLine,
+);
 
 const explanation = page(`
-  <div class="screen" id="screen-explanation">
+  <div class="app-shell"><div class="screen" id="screen-explanation">
     <div class="explanation-goblin-area">
       <img src="${assets.idle}" class="explanation-goblin-img" alt="">
     </div>
@@ -107,20 +166,23 @@ const explanation = page(`
     <p class="exp-answer-label">Correct answer</p>
     <div class="exp-answer-block">${q.options[q.correctIndex]}</div>
     <button type="button" class="exp-next-btn">Next Question</button>
-  </div>`);
+  </div></div>`);
 
 const outDir = path.join(here, "out", "fake-screens");
 fs.mkdirSync(outDir, { recursive: true });
-fs.writeFileSync(path.join(outDir, "question.html"), question);
+fs.writeFileSync(path.join(outDir, "mcq.html"), mcq);
+fs.writeFileSync(path.join(outDir, "explain.html"), explain);
+fs.writeFileSync(path.join(outDir, "decode.html"), decode);
 fs.writeFileSync(path.join(outDir, "explanation.html"), explanation);
 
 const browser = await chromium.launch({ channel: "msedge" });
-const context = await browser.newContext({ viewport: { width: 440, height: 1200 }, deviceScaleFactor: 2 });
-for (const name of ["question", "explanation"]) {
+const context = await browser.newContext({ viewport: { width: 1280, height: 1200 }, deviceScaleFactor: 2 });
+for (const name of ["mcq", "explain", "decode", "explanation"]) {
   const page = await context.newPage();
   await page.goto(path.join(outDir, `${name}.html`));
   await page.waitForTimeout(900);
-  await page.locator(".app-shell").screenshot({ path: path.join(outDir, `${name}.png`) });
+  const shot = page.locator(".stage");
+  await ((await shot.count()) ? shot : page.locator(".app-shell")).screenshot({ path: path.join(outDir, `${name}.png`) });
   await page.close();
 }
 await browser.close();
