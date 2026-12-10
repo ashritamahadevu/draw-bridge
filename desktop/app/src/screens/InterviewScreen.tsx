@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import BrandLogo from "../components/BrandLogo";
 import Toolbar from "../components/Toolbar";
-import type { InterviewView, ProjectSummary } from "../../electron/contract";
+import type { InterviewView, LicenseStatus, ProjectSummary } from "../../electron/contract";
+import BillingPanel from "../components/BillingPanel";
 
 export default function InterviewScreen() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -14,6 +15,8 @@ export default function InterviewScreen() {
   const [answer, setAnswer] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [license, setLicense] = useState<LicenseStatus | null>(null);
+  const allowed = !!license?.features.includes("interview");
 
   useEffect(() => {
     let active = true;
@@ -57,7 +60,8 @@ export default function InterviewScreen() {
           <p>Tell DrawBridge the company, role, and what to focus on. The questions use your project. For a fuller session, ask your own agent to use DrawBridge.</p>
         </header>
         {error && <p className="live-hint" role="alert">{error}</p>}
-        {!interview && (
+        {!allowed && <BillingPanel onChange={setLicense} />}
+        {allowed && !interview && (
           <form className="live-settings-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
             <label><span>Project</span>
               <select aria-label="Project" value={projectId} onChange={(event) => setProjectId(event.target.value)}>

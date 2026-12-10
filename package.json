@@ -64,6 +64,14 @@
         "title": "Comprehension Guard: Sign Out (Supabase)"
       },
       {
+        "command": "comprehensionGuard.subscriptionSignIn",
+        "title": "Comprehension Guard: Sign In to DrawBridge Pro"
+      },
+      {
+        "command": "comprehensionGuard.manageSubscription",
+        "title": "Comprehension Guard: Manage Subscription"
+      },
+      {
         "command": "comprehensionGuard.setProfile",
         "title": "Comprehension Guard: Set Study Preferences"
       },
@@ -248,7 +256,7 @@
             "strict"
           ],
           "default": "standard",
-          "description": "Lenient always asks multiple choice. Standard follows the preset and mastery. Strict asks the deepest question the preset allows. An exam or interview within 14 days steps the preset up."
+          "description": "Lenient always asks multiple choice. Standard follows the preset and mastery. Strict asks the deepest question the preset allows. Lenient and strict need DrawBridge Pro; without it, checks stay on standard. An exam or interview within 14 days steps the preset up."
         },
         "comprehensionGuard.desktopSyncEnabled": {
           "type": "boolean",

@@ -1099,5 +1099,15 @@ html.intro body { overflow: hidden; }
   });
 })();
 </script>
+<script>
+  const session = new URLSearchParams(location.search).get("session_id");
+  if (session) {
+    const note = document.createElement("p");
+    note.setAttribute("role", "status");
+    note.style.cssText = "position:fixed;left:16px;right:16px;bottom:16px;z-index:20;margin:0;padding:14px 16px;background:#1c1c1c;color:#d7efe0;border:1px solid rgba(189,219,193,.45);";
+    note.textContent = "Checkout finished. In DrawBridge Settings, paste this session id: " + session;
+    document.body.appendChild(note);
+  }
+</script>
 </body>
 </html>

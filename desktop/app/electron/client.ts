@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { isRelativePath, isReviewEvent, isSettingsEvent } from "../../../src/dashboard/protocol.js";
 import { isProjectId, isProjectSummary } from "../../../src/dashboard/views.js";
-import type { ConnectionStatus, DueCard, GrowthPage, HistoryPage, HistoryQuery, HomeSummary, InterviewPrep, InterviewSummary, InterviewView, MapPage, ProjectsPage, RankReport, Result } from "./contract.js";
+import type { ConnectionStatus, DueCard, GrowthPage, HistoryPage, HistoryQuery, HomeSummary, InterviewPrep, InterviewSummary, InterviewView, LicenseStatus, MapPage, ProjectsPage, RankReport, Result } from "./contract.js";
 import type { SettingsEvent } from "../../../src/dashboard/protocol.js";
 
 export function validPagination(value: unknown): value is HistoryQuery {
@@ -15,6 +15,13 @@ export function validPagination(value: unknown): value is HistoryQuery {
 }
 
 const timestamp = (v: unknown) => v === null || (Number.isSafeInteger(v) && (v as number) >= 0);
+
+function isLicenseStatus(value: unknown): value is LicenseStatus {
+  const page = value as LicenseStatus | null;
+  return !!page && typeof page.email === "string" && Array.isArray(page.features)
+    && page.features.every((feature) => typeof feature === "string")
+    && typeof page.entitled === "boolean" && typeof page.upgradeUrl === "string";
+}
 
 function isInterviewView(value: unknown, id?: string): value is { interview: InterviewView } {
   const interview = (value as { interview?: InterviewView } | null)?.interview;
@@ -59,6 +66,9 @@ export class DashboardClient {
         redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
       });
+      if (response.status === 402) {
+        return { ok: false, error: "This needs a DrawBridge subscription. Open Settings to upgrade." };
+      }
       if (response.status === 401 || response.status === 403) {
         return { ok: false, error: "Pairing was rejected. Check that both terminals use the same DRAWBRIDGE_DATA_DIR and DRAWBRIDGE_PORT. The existing token has not been changed." };
       }
@@ -210,6 +220,30 @@ export class DashboardClient {
   answerInterview(id: string, answer: string): Promise<Result<{ interview: InterviewView }>> {
     if (!/^[0-9a-f-]{36}$/.test(id)) return Promise.resolve({ ok: false, error: "That interview cannot be opened." });
     return this.request("/v1/interviews/" + id + "/answer", (v): v is { interview: InterviewView } => isInterviewView(v, id), { answer }, 120000);
+  }
+
+  readLicense(): Promise<Result<LicenseStatus>> {
+    return this.request("/v1/license", isLicenseStatus, undefined, 20000);
+  }
+
+  refreshLicense(): Promise<Result<LicenseStatus>> {
+    return this.request("/v1/license/refresh", isLicenseStatus, {}, 20000);
+  }
+
+  licenseSignIn(email: string): Promise<Result<{ ok: true }>> {
+    return this.request("/v1/license/signin", (v): v is { ok: true } => (v as { ok?: unknown } | null)?.ok === true, { email }, 20000);
+  }
+
+  licenseActivate(body: { email?: string; code?: string; sessionId?: string }): Promise<Result<LicenseStatus>> {
+    return this.request("/v1/license/activate", isLicenseStatus, body, 20000);
+  }
+
+  licenseCheckout(email: string): Promise<Result<{ url: string }>> {
+    return this.request("/v1/license/checkout", (v): v is { url: string } => typeof (v as { url?: unknown } | null)?.url === "string", { email }, 20000);
+  }
+
+  licensePortal(email: string): Promise<Result<{ url: string }>> {
+    return this.request("/v1/license/portal", (v): v is { url: string } => typeof (v as { url?: unknown } | null)?.url === "string", { email }, 20000);
   }
 
   writeSettings(event: unknown): Promise<Result<{ eventId: string }>> {

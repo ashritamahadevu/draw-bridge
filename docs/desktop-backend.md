@@ -109,6 +109,8 @@ Known scaling limit: Growth currently loads the matching events and computes its
 
 ## Interview practice and agents
 
+Interview prep and non-standard strictness need a DrawBridge Pro subscription. The local backend checks a short-lived token signed by the license service (`https://drawbrdge.com`) and cached in `~/.drawbridge/license.json`. It does not call that service when a question is generated. A valid token keeps working offline for 7 days after it expires. When the subscription lapses, the next refresh gets no new token and those routes return 402. There is no local flag that turns the feature on.
+
 Interview practice uses the provider and model saved in Settings. A CLI provider runs that CLI on this machine. The dashboard Interview page asks for a company, a role, and a focus, then asks one project-specific question at a time. Topics are interleaved: the same topic waits until two others have been asked, and the next question changes concept when another concept still has a topic.
 
 The extension copies its code index to `~/.drawbridge/rag/<project id>.json` when a file is saved. Question generation and grading search that index for short excerpts. If the index is empty, questions still name the recorded file and topic.

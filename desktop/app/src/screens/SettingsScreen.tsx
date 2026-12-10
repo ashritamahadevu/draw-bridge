@@ -3,6 +3,8 @@ import BrandLogo from "../components/BrandLogo";
 import Toolbar from "../components/Toolbar";
 import type { SettingsEvent } from "../../../../src/dashboard/protocol";
 import { cleanGoblinName, defaultGoblinName, GOBLIN_NAME_KEY, readGoblinName } from "../goblinName";
+import BillingPanel from "../components/BillingPanel";
+import type { LicenseStatus } from "../../electron/contract";
 
 const fields: { key: keyof SettingsEvent; label: string; kind: "boolean" | "number" | "text" | "choice"; choices?: string[] }[] = [
   { key: "enabled", label: "Checks enabled", kind: "boolean" },
@@ -31,6 +33,8 @@ export default function SettingsScreen({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState("");
   const [goblinName, setGoblinName] = useState(readGoblinName);
   const [goblinMessage, setGoblinMessage] = useState("");
+  const [license, setLicense] = useState<LicenseStatus | null>(null);
+  const proStrictness = !!license?.features.includes("strictness");
 
   useEffect(() => {
     let active = true;
@@ -61,7 +65,7 @@ export default function SettingsScreen({ onBack }: { onBack: () => void }) {
       const raw = draft[field.key] ?? "";
       if (field.kind === "boolean") (next as unknown as Record<string, unknown>)[field.key] = raw === "true";
       else if (field.kind === "number") (next as unknown as Record<string, unknown>)[field.key] = Number(raw);
-      else (next as unknown as Record<string, unknown>)[field.key] = raw;
+      else (next as unknown as Record<string, unknown>)[field.key] = field.key === "strictness" && raw !== "standard" && !proStrictness ? "standard" : raw;
     }
     const result = await window.drawbridge.writeSettings(next);
     if (!result.ok) { setError(result.error); return; }
@@ -94,6 +98,7 @@ export default function SettingsScreen({ onBack }: { onBack: () => void }) {
           <button className="live-button live-primary" type="submit">Save name</button>
           {goblinMessage && <p className="live-hint">{goblinMessage}</p>}
         </form>
+        <BillingPanel onChange={setLicense} />
         {error && <p className="live-hint" role="alert">{error}</p>}
         {!current && !error && <p className="live-hint">Connect the extension and turn on desktop sync before editing the shared settings below.</p>}
         {current && (
@@ -103,7 +108,11 @@ export default function SettingsScreen({ onBack }: { onBack: () => void }) {
                 <span>{field.label}</span>
                 {field.kind === "choice" ? (
                   <select value={draft[field.key] ?? ""} onChange={(event) => setDraft({ ...draft, [field.key]: event.target.value })}>
-                    {field.choices?.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+                    {field.choices?.map((choice) => (
+                      <option key={choice} value={choice} disabled={field.key === "strictness" && !proStrictness && choice !== "standard"}>
+                        {choice}{field.key === "strictness" && !proStrictness && choice !== "standard" ? " (Pro)" : ""}
+                      </option>
+                    ))}
                   </select>
                 ) : field.kind === "boolean" ? (
                   <select value={draft[field.key] ?? "true"} onChange={(event) => setDraft({ ...draft, [field.key]: event.target.value })}>

@@ -38,6 +38,7 @@ test-reports/interference-results/
 
 # Local dashboard data and pairing credentials
 .drawbridge/
+.license/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

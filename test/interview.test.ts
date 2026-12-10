@@ -5,13 +5,27 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as os from "node:os";
 import { randomUUID } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import { startDashboardBackend } from "../desktop/backend/server";
+import { signEntitlement } from "../src/license/jwt";
 import { gradeFromMap, needsFollowUp } from "../desktop/backend/interview";
 import { embed } from "../src/memory/vectors";
 import { searchChunks, searchProject, sharedRagPath, writeSharedRag, readSharedRag, type StoredChunk } from "../src/memory/codeIndex";
 import type { DashboardEvent, FileEvent, MasteryEvent, RecallEvent, ReviewEvent } from "../src/dashboard/protocol";
 
 const token = "b".repeat(64);
+const licenseKeys = generateKeyPairSync("ed25519");
+const licensePublic = licenseKeys.publicKey.export({ type: "spki", format: "pem" }).toString();
+const licensePrivate = licenseKeys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+process.env.DRAWBRIDGE_LICENSE_PUBLIC_KEY = licensePublic;
+
+function writeLicense(directory: string, kind: "pro" | "grace" | "stale" | "tampered") {
+  const now = Math.floor(Date.now() / 1000);
+  const exp = kind === "pro" ? now + 3600 : kind === "grace" ? now - 60 : now - 8 * 86400;
+  let signed = signEntitlement(licensePrivate, { sub: "pro@example.com", features: ["interview", "strictness"], exp, iat: now, typ: "entitlement" });
+  if (kind === "tampered") signed = signed.slice(0, 12) + (signed[12] === "a" ? "b" : "a") + signed.slice(13);
+  return fs.writeFile(path.join(directory, "license.json"), JSON.stringify({ token: signed, email: "pro@example.com" }));
+}
 const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
 const projectId = "course-app";
 
@@ -48,8 +62,9 @@ function card(concept: string, topic: string, dueAt: number): RecallEvent {
   };
 }
 
-async function fixture(t: import("node:test").TestContext) {
+async function fixture(t: import("node:test").TestContext, license: "pro" | "none" | "grace" | "stale" | "tampered" = "pro") {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "drawbridge-interview-"));
+  if (license !== "none") await writeLicense(directory, license);
   const backend = await startDashboardBackend({ databasePath: path.join(directory, "dashboard.sqlite"), token, port: 0 });
   let closed = false;
   const close = async () => { if (!closed) { closed = true; await backend.close(); } };
@@ -129,6 +144,26 @@ test("code search ranks the matching chunk and caps the excerpt", async () => {
   assert.equal(await fs.access(escaped).then(() => true, () => false), true);
   assert.equal(await fs.access(path.join(directory, "outside.json")).then(() => true, () => false), false);
   await fs.rm(directory, { recursive: true, force: true });
+});
+
+test("paid routes follow the signed entitlement, including the offline grace window", async (t) => {
+  const open = await fixture(t, "none");
+  const denied = await open.request("/v1/interviews", { projectId, minutes: 10 });
+  assert.equal(denied.status, 402);
+  const body = await denied.json() as { error: string; upgradeUrl: string };
+  assert.equal(body.error, "Subscription required");
+  assert.equal(typeof body.upgradeUrl, "string");
+  assert.equal((await open.request("/v1/code/search?projectId=" + projectId + "&q=average")).status, 402);
+  assert.equal((await open.request("/v1/prepsets")).status, 402);
+  const status = await (await open.request("/v1/license")).json() as { features: string[] };
+  assert.deepEqual(status.features, []);
+
+  const grace = await fixture(t, "grace");
+  assert.equal((await grace.request("/v1/interviews", {})).status, 400);
+  const stale = await fixture(t, "stale");
+  assert.equal((await stale.request("/v1/code/search?projectId=" + projectId + "&q=average")).status, 402);
+  const tampered = await fixture(t, "tampered");
+  assert.equal((await tampered.request("/v1/interview/brief")).status, 402);
 });
 
 test("interview rejects a missing project, a bad session, and an empty or huge answer", async (t) => {

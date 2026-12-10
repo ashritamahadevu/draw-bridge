@@ -48,6 +48,7 @@ import { pauseSessionId, type PauseWire } from "./sizing/pauseSession";
 import type { CheckPreset } from "./sizing/types";
 import { offerWalkthrough } from "./walkthrough";
 import { getCharThreshold, isEnabled, setBypassArmed, setQuizActive, state, wantsWalkthrough } from "./state";
+import { effectiveStrictness, hasFeature } from "./license/entitlement";
 
 /**
  * Quizzes code written by Claude Code, Codex, the Cursor agent, or Gemini CLI.
@@ -1200,7 +1201,7 @@ function readPreferences(): LearnerPreferences {
   return {
     preset: readPreset(),
     preferredLanguage: settingLanguage || profile.preferredLanguage,
-    strictness: profile.strictness || settingStrict || "standard",
+    strictness: effectiveStrictness(profile.strictness || settingStrict || "standard", hasFeature("strictness")),
     examDate: profile.examDate,
     interviewDate: profile.interviewDate,
     masteryByConcept,

@@ -7,6 +7,7 @@ import { DashboardDatabase, withDemoView } from "./database";
 import { interviewAnswer, interviewList, interviewPrep, interviewRead, interviewStart } from "./interview";
 import { searchProject } from "../../src/memory/codeIndex";
 import { isProjectId } from "../../src/dashboard/views";
+import { hasFeature, licenseActivate, licenseCheckout, licensePortal, licenseRefresh, licenseSignin, licenseStatus, subscriptionRequired } from "./license";
 import * as path from "node:path";
 
 async function readJson(req: http.IncomingMessage, reply: (status: number, value: unknown) => void): Promise<unknown | undefined> {
@@ -19,6 +20,15 @@ async function readJson(req: http.IncomingMessage, reply: (status: number, value
   }
   try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
   catch { reply(400, { error: "Invalid JSON" }); return; }
+}
+
+function isPaidPath(pathname: string): boolean {
+  return pathname === "/v1/prepsets"
+    || pathname === "/v1/code/search"
+    || pathname === "/v1/interview/brief"
+    || pathname === "/v1/interview/prep"
+    || pathname === "/v1/interviews"
+    || pathname.startsWith("/v1/interviews/");
 }
 
 export async function startDashboardBackend(options: { databasePath: string; token: string; port?: number; demoScenarios?: boolean }) {
@@ -42,6 +52,29 @@ export async function startDashboardBackend(options: { databasePath: string; tok
     if (auth.length !== expected.length || !timingSafeEqual(auth, expected)) { reply(401, { error: "Pairing required" }); return; }
     try {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname.startsWith("/v1/license")) req.socket?.setTimeout(20000);
+      if (req.method === "GET" && url.pathname === "/v1/license") { reply(200, licenseStatus(keyDir)); return; }
+      if (req.method === "POST" && url.pathname === "/v1/license/signin") {
+        const payload = await readJson(req, reply); if (payload === undefined) return;
+        const result = await licenseSignin(payload); reply(result.status, result.body); return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/license/activate") {
+        const payload = await readJson(req, reply); if (payload === undefined) return;
+        const result = await licenseActivate(keyDir, payload); reply(result.status, result.body); return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/license/refresh") {
+        const payload = await readJson(req, reply); if (payload === undefined) return;
+        const result = await licenseRefresh(keyDir); reply(result.status, result.body); return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/license/checkout") {
+        const payload = await readJson(req, reply); if (payload === undefined) return;
+        const result = await licenseCheckout(payload); reply(result.status, result.body); return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/license/portal") {
+        const payload = await readJson(req, reply); if (payload === undefined) return;
+        const result = await licensePortal(keyDir, payload); reply(result.status, result.body); return;
+      }
+      if (isPaidPath(url.pathname) && !hasFeature(keyDir, "interview")) { reply(402, subscriptionRequired()); return; }
       if (req.method === "GET" && url.pathname === "/v1/status") {
         reply(200, { schemaVersion: 1, extensionConnected: lastSeenAt !== null && Date.now() - lastSeenAt < 45000,
           lastSeenAt, lastSyncedAt: database.lastReceivedAt }); return;

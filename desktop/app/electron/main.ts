@@ -15,6 +15,18 @@ let latestUpdate: UpdateStatus | null = null;
 const demoScenarios = !app.isPackaged;
 const client = DashboardClient.fromEnvironment({ demoScenarios });
 
+function externalUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    const host = url.hostname;
+    const allowed = host === "drawbrdge.com" || host === "checkout.stripe.com" || host === "billing.stripe.com" || host.endsWith(".stripe.com");
+    return url.protocol === "https:" && allowed ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 function trusted(event: IpcMainInvokeEvent): boolean {
   return !!window && event.sender === window.webContents &&
     event.senderFrame === window.webContents.mainFrame && event.senderFrame.url === rendererURL;
@@ -117,6 +129,24 @@ if (!app.requestSingleInstanceLock()) {
       trusted(event) ? client.readSettings() : { ok: false, error: "Untrusted dashboard request." });
     ipcMain.handle("dashboard:settings-write", (event, body: unknown) =>
       trusted(event) ? client.writeSettings(body as never) : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:license", event =>
+      trusted(event) ? client.readLicense() : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:license-refresh", event =>
+      trusted(event) ? client.refreshLicense() : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:license-signin", (event, email: unknown) =>
+      trusted(event) && typeof email === "string" ? client.licenseSignIn(email) : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:license-activate", (event, body: unknown) =>
+      trusted(event) ? client.licenseActivate(body as never) : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:license-checkout", (event, email: unknown) =>
+      trusted(event) && typeof email === "string" ? client.licenseCheckout(email) : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:license-portal", (event, email: unknown) =>
+      trusted(event) && typeof email === "string" ? client.licensePortal(email) : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("app:open-external", (event, url: unknown) => {
+      if (!trusted(event)) return { ok: false, error: "Untrusted dashboard request." };
+      const safe = externalUrl(url);
+      if (!safe) return { ok: false, error: "That page can't be opened." };
+      return shell.openExternal(safe).then(() => ({ ok: true, data: null }), () => ({ ok: false, error: "Couldn't open the browser." }));
+    });
     if (demoScenarios) {
       ipcMain.handle("dashboard:demo-scenario", (event, name: unknown) =>
         trusted(event) && typeof name === "string" ? client.loadScenario(name) : { ok: false, error: "Untrusted dashboard request." });

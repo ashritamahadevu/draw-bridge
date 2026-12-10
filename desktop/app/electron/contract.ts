@@ -56,6 +56,8 @@ export type InterviewPrep = {
   files: { path: string; core: boolean; aiWritten: boolean; concepts: string[]; topic: string }[];
   focus: { concept: string; detail: string }[];
 };
+export type LicenseStatus = { email: string; features: string[]; entitled: boolean; upgradeUrl: string };
+
 export interface DashboardBridge {
   readHome(): Promise<Result<HomeSummary>>;
   readHistory(query: HistoryQuery): Promise<Result<HistoryPage>>;
@@ -72,6 +74,13 @@ export interface DashboardBridge {
   answerInterview(id: string, answer: string): Promise<Result<{ interview: InterviewView }>>;
   readSettings(): Promise<Result<{ settings: SettingsEvent | null }>>;
   writeSettings(event: unknown): Promise<Result<{ eventId: string }>>;
+  readLicense(): Promise<Result<LicenseStatus>>;
+  refreshLicense(): Promise<Result<LicenseStatus>>;
+  licenseSignIn(email: string): Promise<Result<{ ok: true }>>;
+  licenseActivate(body: { email?: string; code?: string; sessionId?: string }): Promise<Result<LicenseStatus>>;
+  licenseCheckout(email: string): Promise<Result<{ url: string }>>;
+  licensePortal(email: string): Promise<Result<{ url: string }>>;
+  openExternal(url: string): Promise<Result<null>>;
   loadScenario?(name: string): Promise<Result<{ scenario: string | null }>>;
   readScenario?(): Promise<Result<{ scenario: string | null }>>;
   openRecall(topic: string): Promise<Result<null>>;

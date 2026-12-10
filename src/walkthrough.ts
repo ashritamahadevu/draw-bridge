@@ -8,6 +8,8 @@ import { queuePrepSet } from "./memory/sync";
 import { searchCode } from "./memory/rag";
 import { runComprehensionGate, runSession } from "./quiz";
 import type { GeneratedQuestion } from "./types";
+import { hasFeature } from "./license/entitlement";
+import { offerUpgrade } from "./license/session";
 
 const WALK_KEY = "comprehensionGuard.walkthrough";
 const MASTERY_OK = 0.75;
@@ -178,6 +180,10 @@ function projectName(): string {
 }
 
 export async function buildPrepSet(context: vscode.ExtensionContext, kind: "interview" | "exam"): Promise<void> {
+  if (kind === "interview" && !hasFeature("interview")) {
+    await offerUpgrade("Interview prep is part of DrawBridge Pro.");
+    return;
+  }
   const weak = getMastery(context).slice().sort((a, b) => a.mastery - b.mastery).slice(0, 3);
   const hits = searchCode(context, weak.map((row) => row.concept).join(" ") || "main", 3);
   const questions = [];

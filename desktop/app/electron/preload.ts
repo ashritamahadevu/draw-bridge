@@ -18,6 +18,13 @@ const bridge: DashboardBridge = {
   answerInterview: (id, answer) => ipcRenderer.invoke("dashboard:interview-answer", { id, answer }),
   readSettings: () => ipcRenderer.invoke("dashboard:settings"),
   writeSettings: event => ipcRenderer.invoke("dashboard:settings-write", event),
+  readLicense: () => ipcRenderer.invoke("dashboard:license"),
+  refreshLicense: () => ipcRenderer.invoke("dashboard:license-refresh"),
+  licenseSignIn: email => ipcRenderer.invoke("dashboard:license-signin", email),
+  licenseActivate: body => ipcRenderer.invoke("dashboard:license-activate", body),
+  licenseCheckout: email => ipcRenderer.invoke("dashboard:license-checkout", email),
+  licensePortal: email => ipcRenderer.invoke("dashboard:license-portal", email),
+  openExternal: url => ipcRenderer.invoke("app:open-external", url),
   ...(demoScenarios ? {
     loadScenario: (name: string) => ipcRenderer.invoke("dashboard:demo-scenario", name),
     readScenario: () => ipcRenderer.invoke("dashboard:demo-scenario-read"),

@@ -61,6 +61,7 @@ export default function App() {
   });
   const [scale, setScale] = useState(1);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const [interviewLocked, setInterviewLocked] = useState(true);
 
   useEffect(() => {
     const bridge = window.drawbridge;
@@ -68,6 +69,7 @@ export default function App() {
     let active = true;
     void bridge.readUpdateStatus().then(status => { if (active && status) setUpdate(status); });
     void bridge.readScenario?.().then(result => { if (active && result.ok) setScenario(result.data.scenario ?? ""); });
+    void bridge.readLicense().then(result => { if (active && result.ok) setInterviewLocked(!result.data.features.includes("interview")); });
     const stop = bridge.onUpdateStatus(status => { if (active) setUpdate(status); });
     return () => { active = false; stop(); };
   }, []);
@@ -158,7 +160,7 @@ export default function App() {
             </select>
           </label>
           )}
-          <button className="live-button" aria-current={screen === "interview" ? "page" : undefined} type="button" onClick={() => navigateTo("interview")}>Interview</button>
+          <button className="live-button" aria-current={screen === "interview" ? "page" : undefined} aria-label={interviewLocked ? "Interview, subscription required" : "Interview"} type="button" onClick={() => navigateTo("interview")}>Interview</button>
           <button aria-label="Settings" className="home-gear" type="button" onClick={() => setSettingsOpen(true)}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" d="M10.3 2.8h3.4l.4 2.1a6 6 0 0 1 1.6.9l2-1 2.4 2.4-1 2a6 6 0 0 1 .9 1.6l2.1.4v3.4l-2.1.4a6 6 0 0 1-.9 1.6l1 2-2.4 2.4-2-1a6 6 0 0 1-1.6.9l-.4 2.1h-3.4l-.4-2.1a6 6 0 0 1-1.6-.9l-2 1-2.4-2.4 1-2a6 6 0 0 1-.9-1.6l-2.1-.4V9.2l2.1-.4a6 6 0 0 1 .9-1.6l-1-2 2.4-2.4 2 1a6 6 0 0 1 1.6-.9l.4-2.1Z" />

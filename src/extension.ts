@@ -15,6 +15,8 @@ import { parseRecallTopic } from "./dashboard/recallLink";
 import { deleteCodeIndex, indexFile, indexWorkspace, searchCode } from "./memory/rag";
 import { retrievability } from "./memory/scheduler";
 import { signIn, signOut } from "./memory/sync";
+import { hasFeature } from "./license/entitlement";
+import { manageSubscription, offerUpgrade, refreshLicense, signInToSubscription } from "./license/session";
 import { getStats } from "./store";
 import { registerDashboardSync } from "./dashboard/service";
 import {
@@ -33,6 +35,9 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(output);
   setLogSink((line) => output.appendLine(line));
   registerDashboardSync(context);
+  void refreshLicense(context);
+  const licenseTimer = setInterval(() => { void refreshLicense(context); }, 6 * 60 * 60 * 1000);
+  context.subscriptions.push({ dispose: () => clearInterval(licenseTimer) });
   context.subscriptions.push(vscode.window.registerUriHandler({
     handleUri(uri) {
       if (uri.path.replace(/^\//, "") !== "recall") return;
@@ -219,6 +224,13 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   context.subscriptions.push(
+    vscode.commands.registerCommand("comprehensionGuard.subscriptionSignIn", () => signInToSubscription(context)),
+  );
+  context.subscriptions.push(
+    vscode.commands.registerCommand("comprehensionGuard.manageSubscription", () => manageSubscription()),
+  );
+
+  context.subscriptions.push(
     vscode.commands.registerCommand("comprehensionGuard.signOut", async () => {
       await signOut(context);
       vscode.window.showInformationMessage("Comprehension Guard: signed out. Local memory stays on this computer.");
@@ -263,6 +275,10 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!strictness) {
         return;
       }
+      if (strictness.label !== "standard" && !hasFeature("strictness")) {
+        await offerUpgrade("Lenient and strict checks are part of DrawBridge Pro. Standard stays available.");
+        return;
+      }
       await saveProfile(context, {
         ...current,
         examDate: examDate.trim(),
@@ -300,6 +316,10 @@ export function activate(context: vscode.ExtensionContext): void {
         placeHolder: "Which prep set?",
       });
       if (kind !== "interview" && kind !== "exam") {
+        return;
+      }
+      if (kind === "interview" && !hasFeature("interview")) {
+        await offerUpgrade("Interview prep is part of DrawBridge Pro.");
         return;
       }
       await buildPrepSet(context, kind);
