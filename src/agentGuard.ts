@@ -30,6 +30,7 @@ import {
   type ConfigInput,
 } from "./agentProtocol";
 import { lockDocument } from "./documentLock";
+import { hasOpenStream } from "./editGuard";
 import { acceptedText, noteAccepted } from "./editorBaseline";
 import {
   holdPath,
@@ -500,6 +501,11 @@ function observeDocument(
     if (!pending.has(key)) {
       noteAccepted(fsPath, current);
     }
+    return;
+  }
+  // A streamed insertion is still arriving. Accepting it now, or queueing a
+  // disk check, would split one AI write into pieces.
+  if (hasOpenStream(fsPath)) {
     return;
   }
   const tracked = pending.get(key);

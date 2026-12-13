@@ -14,9 +14,9 @@ var __export = (target, all) => {
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    for (let key2 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key2) && key2 !== except)
+        __defProp(to, key2, { get: () => from[key2], enumerable: !(desc = __getOwnPropDesc(from, key2)) || desc.enumerable });
   }
   return to;
 };
@@ -644,8 +644,8 @@ async function applyRemoteSettings(context, event) {
       ["preferredLanguage", event.preferredLanguage],
       ["strictness", event.strictness]
     ];
-    for (const [key, value] of fields)
-      await config.update(key, value, target);
+    for (const [key2, value] of fields)
+      await config.update(key2, value, target);
     const { saveProfile: saveProfile2 } = await Promise.resolve().then(() => (init_remember(), remember_exports));
     await saveProfile2(context, {
       examDate: event.examDate,
@@ -1264,7 +1264,7 @@ module.exports = __toCommonJS(extension_exports);
 var import_node_module2 = require("node:module");
 var fs7 = __toESM(require("node:fs"));
 var path8 = __toESM(require("node:path"));
-var vscode14 = __toESM(require("vscode"));
+var vscode15 = __toESM(require("vscode"));
 
 // src/pasteGuard.ts
 var import_node_crypto3 = require("node:crypto");
@@ -1512,8 +1512,8 @@ function resolveGuardHome(envValue, homedir3) {
   return homedir3;
 }
 function snapshotFileName(absPath) {
-  const key = path.resolve(absPath);
-  return crypto.createHash("sha1").update(key).digest("hex") + ".txt";
+  const key2 = path.resolve(absPath);
+  return crypto.createHash("sha1").update(key2).digest("hex") + ".txt";
 }
 function quizSnippet(text) {
   if (text.length <= QUIZ_SNIPPET_MAX) {
@@ -2206,8 +2206,8 @@ function lookupSnapshot(snapshots, absPath) {
     return snapshots[absPath];
   }
   const want = normPath(absPath);
-  for (const [key, value] of Object.entries(snapshots)) {
-    if (normPath(key) === want) {
+  for (const [key2, value] of Object.entries(snapshots)) {
+    if (normPath(key2) === want) {
       return value;
     }
   }
@@ -2567,9 +2567,9 @@ function stringMap(value) {
     return void 0;
   }
   const out = {};
-  for (const [key, item] of Object.entries(record)) {
+  for (const [key2, item] of Object.entries(record)) {
     if (typeof item === "string") {
-      out[key] = item;
+      out[key2] = item;
     }
   }
   return out;
@@ -2641,11 +2641,11 @@ function stripPrompt(text, prompt) {
   const stripped = text.split(prompt).join("").trim();
   return stripped;
 }
-function stringField(record, key) {
+function stringField(record, key2) {
   if (!record) {
     return "";
   }
-  const value = record[key];
+  const value = record[key2];
   return typeof value === "string" ? value : "";
 }
 function quoteArg(value) {
@@ -2978,8 +2978,8 @@ function secretKey(provider) {
 async function getApiKey(context, provider) {
   return context.secrets.get(secretKey(provider));
 }
-async function setApiKey(context, provider, key) {
-  await context.secrets.store(secretKey(provider), key);
+async function setApiKey(context, provider, key2) {
+  await context.secrets.store(secretKey(provider), key2);
 }
 async function clearApiKey(context, provider) {
   await context.secrets.delete(secretKey(provider));
@@ -5556,7 +5556,7 @@ function createQuizPanel(snippet, language, extensionUri) {
       listener(kind);
     }
   };
-  const post = (message) => {
+  const post2 = (message) => {
     if (disposed)
       return;
     if (!ready) {
@@ -5625,7 +5625,7 @@ function createQuizPanel(snippet, language, extensionUri) {
     showQuestion(question) {
       if (disposed)
         return;
-      post({
+      post2({
         type: "showQuestion",
         kind: question.kind,
         questionText: question.question,
@@ -5636,7 +5636,7 @@ function createQuizPanel(snippet, language, extensionUri) {
     showFeedback(opts) {
       if (disposed)
         return;
-      post({
+      post2({
         type: "showFeedback",
         message: opts.message,
         missed: opts.missed ?? [],
@@ -5655,7 +5655,7 @@ function createQuizPanel(snippet, language, extensionUri) {
     },
     beginGrade() {
       grading = true;
-      post({ type: "grading" });
+      post2({ type: "grading" });
     },
     endGrade() {
       grading = false;
@@ -5732,8 +5732,8 @@ function beginQuestion(context, snippet, language, kind, _filePath) {
     const scripted = demoQuestion();
     if (scripted)
       return scripted;
-    const key = providerNeedsApiKey(provider) ? await getApiKey(context, provider) : "local";
-    if (!key?.trim()) {
+    const key2 = providerNeedsApiKey(provider) ? await getApiKey(context, provider) : "local";
+    if (!key2?.trim()) {
       throw Object.assign(new Error("missing-key"), { code: "missing-key" });
     }
     return generateQuestion({ context, snippet, language, mode, kind });
@@ -6602,9 +6602,9 @@ function rememberAcceptedSnippet(text) {
   }
   const now = Date.now();
   recent.set(text, now + KEEP_MS);
-  for (const [key, until] of recent) {
+  for (const [key2, until] of recent) {
     if (until <= now) {
-      recent.delete(key);
+      recent.delete(key2);
     }
   }
 }
@@ -6758,46 +6758,50 @@ var http = __toESM(require("http"));
 var os = __toESM(require("os"));
 var path7 = __toESM(require("path"));
 var import_child_process2 = require("child_process");
-var vscode11 = __toESM(require("vscode"));
+var vscode13 = __toESM(require("vscode"));
+
+// src/editGuard.ts
+var import_node_crypto4 = require("node:crypto");
+var vscode9 = __toESM(require("vscode"));
 
 // src/gateLock.ts
 var claims = /* @__PURE__ */ new Map();
 var holds = /* @__PURE__ */ new Map();
 var coverage = /* @__PURE__ */ new Map();
 function claimPath(fsPath, ms) {
-  const key = normPath(fsPath);
-  claims.set(key, Math.max(claims.get(key) ?? 0, Date.now() + ms));
+  const key2 = normPath(fsPath);
+  claims.set(key2, Math.max(claims.get(key2) ?? 0, Date.now() + ms));
 }
 function holdPath(fsPath) {
-  const key = normPath(fsPath);
-  holds.set(key, (holds.get(key) ?? 0) + 1);
+  const key2 = normPath(fsPath);
+  holds.set(key2, (holds.get(key2) ?? 0) + 1);
 }
 function releasePath(fsPath) {
-  const key = normPath(fsPath);
-  const next = (holds.get(key) ?? 1) - 1;
+  const key2 = normPath(fsPath);
+  const next = (holds.get(key2) ?? 1) - 1;
   if (next <= 0) {
-    holds.delete(key);
-    claimPath(key, 800);
+    holds.delete(key2);
+    claimPath(key2, 800);
   } else {
-    holds.set(key, next);
+    holds.set(key2, next);
   }
 }
 function isAgentClaimed(fsPath) {
-  const key = normPath(fsPath);
-  if ((holds.get(key) ?? 0) > 0) {
+  const key2 = normPath(fsPath);
+  if ((holds.get(key2) ?? 0) > 0) {
     return true;
   }
-  const until = claims.get(key) ?? 0;
+  const until = claims.get(key2) ?? 0;
   if (until < Date.now()) {
-    claims.delete(key);
+    claims.delete(key2);
     return false;
   }
   return true;
 }
 function markEditorGate(fsPath, snippet) {
-  const key = normPath(fsPath);
-  claimPath(key, 1500);
-  coverage.set(key, { snippet, until: Date.now() + 3e3 });
+  const key2 = normPath(fsPath);
+  claimPath(key2, 1500);
+  coverage.set(key2, { snippet, until: Date.now() + 3e3 });
 }
 function isCoveredByEditorGate(fsPath, snippet) {
   const rec = coverage.get(normPath(fsPath));
@@ -6816,6 +6820,340 @@ function snippetsMatch(a, b) {
     return false;
   }
   return longer.includes(shorter);
+}
+
+// src/insertWindow.ts
+var KEYSTROKE_MAX = 2;
+var STREAM_QUIET_MS = 2e3;
+var InsertWindow = class {
+  constructor(keystrokeMs, now = Date.now, streamMs = STREAM_QUIET_MS) {
+    this.keystrokeMs = keystrokeMs;
+    this.now = now;
+    this.streamMs = streamMs;
+  }
+  keystrokes = /* @__PURE__ */ new Map();
+  streams = /* @__PURE__ */ new Map();
+  /** Keystrokes stay in the short window. Longer pieces join the stream bucket. */
+  add(key2, text, start = 0) {
+    if (text.length <= KEYSTROKE_MAX) {
+      return this.addKeystroke(key2, text, start);
+    }
+    return this.addStream(key2, text, start);
+  }
+  addKeystroke(key2, text, start = 0) {
+    return this.addInto(this.keystrokes, key2, text, this.keystrokeMs, start);
+  }
+  addStream(key2, text, start = 0) {
+    return this.addInto(this.streams, key2, text, this.streamMs, start);
+  }
+  stream(key2) {
+    const bucket = this.streams.get(key2);
+    if (!bucket)
+      return void 0;
+    return { text: bucket.text, chars: bucket.chars, start: bucket.start };
+  }
+  isStreamOpen(key2) {
+    return this.streams.has(key2);
+  }
+  clear(key2) {
+    this.keystrokes.delete(key2);
+    this.streams.delete(key2);
+  }
+  clearStream(key2) {
+    this.streams.delete(key2);
+  }
+  addInto(buckets, key2, text, windowMs, start) {
+    const at = this.now();
+    const prev = buckets.get(key2);
+    const fresh = prev && at - prev.at <= windowMs ? prev : { text: "", chars: 0, at, start };
+    fresh.text += text;
+    fresh.chars += text.length;
+    fresh.at = at;
+    buckets.set(key2, fresh);
+    return { text: fresh.text, chars: fresh.chars, start: fresh.start };
+  }
+};
+function quizSnippet2(total, threshold) {
+  if (!total || total.chars < threshold)
+    return "";
+  return total.text;
+}
+function insertedSpans(changes) {
+  let shift = 0;
+  const spans = [];
+  for (const change of changes) {
+    const start = change.rangeOffset + shift;
+    if (change.text.length > 0) {
+      spans.push({ start, end: start + change.text.length, text: change.text });
+    }
+    shift += change.text.length - change.rangeLength;
+  }
+  return spans;
+}
+
+// src/editGuard.ts
+var KEYSTROKE_MS = 750;
+var windows = new InsertWindow(KEYSTROKE_MS, Date.now, STREAM_QUIET_MS);
+var streamTimers = /* @__PURE__ */ new Map();
+var deferred = [];
+function documentKey(document) {
+  return document.uri.scheme === "file" ? normPath(document.uri.fsPath) : document.uri.toString();
+}
+function hasOpenStream(fsPath) {
+  return windows.isStreamOpen(normPath(fsPath));
+}
+function clearStreamTimer(key2) {
+  const timer = streamTimers.get(key2);
+  if (timer)
+    clearTimeout(timer);
+  streamTimers.delete(key2);
+}
+function guardedScheme(scheme) {
+  return scheme === "file" || scheme === "untitled" || scheme === "vscode-notebook-cell" || scheme === "vscode-remote" || scheme === "vscode-vfs";
+}
+async function deleteSpan(document, start, end) {
+  const range = new vscode9.Range(document.positionAt(start), document.positionAt(end));
+  state.suppressEditGuard = true;
+  try {
+    const work = new vscode9.WorkspaceEdit();
+    work.delete(document.uri, range);
+    await vscode9.workspace.applyEdit(work);
+  } finally {
+    state.suppressEditGuard = false;
+  }
+}
+function registerEditGuard(context) {
+  const disposable = vscode9.workspace.onDidChangeTextDocument(async (event) => {
+    if (state.suppressEditGuard || state.lockRestoring || !isEnabled()) {
+      return;
+    }
+    if (!guardedScheme(event.document.uri.scheme)) {
+      return;
+    }
+    if (event.document.uri.scheme === "file" && !event.document.isDirty) {
+      return;
+    }
+    const windowKey = documentKey(event.document);
+    if (event.document.uri.scheme === "file" && isAgentClaimed(event.document.uri.fsPath)) {
+      clearStreamTimer(windowKey);
+      windows.clearStream(windowKey);
+      return;
+    }
+    if (state.quizActive || state.processing) {
+      const spans2 = insertedSpans(event.contentChanges.map((change) => ({
+        rangeOffset: change.rangeOffset,
+        rangeLength: change.rangeLength,
+        text: change.text
+      })));
+      const snippet = spans2.map((span) => span.text).join("");
+      if (snippet.length >= getCharThreshold()) {
+        const last = spans2[spans2.length - 1];
+        if (last) {
+          await deleteSpan(event.document, last.start, last.end);
+        }
+        deferred.push({ document: event.document, snippet });
+      }
+      return;
+    }
+    const editor = vscode9.window.visibleTextEditors.find(
+      (item) => item.document === event.document
+    ) ?? vscode9.window.activeTextEditor;
+    if (!editor || event.document !== editor.document) {
+      return;
+    }
+    const threshold = getCharThreshold();
+    const spans = insertedSpans(event.contentChanges.map((change) => ({
+      rangeOffset: change.rangeOffset,
+      rangeLength: change.rangeLength,
+      text: change.text
+    })));
+    const inserted = spans.map((span) => span.text).join("");
+    const bigChange = event.contentChanges.find((change) => change.text.length >= threshold);
+    if (bigChange) {
+      clearStreamTimer(windowKey);
+      windows.clear(windowKey);
+      const start2 = bigChange.range.start;
+      await startInlineQuiz(context, editor, bigChange.text, insertedRange(start2, bigChange.text));
+      return;
+    }
+    if (!inserted) {
+      return;
+    }
+    const start = spans[0]?.start ?? 0;
+    if (inserted.length <= KEYSTROKE_MAX) {
+      const accumulated = windows.addKeystroke(windowKey, inserted, start);
+      const snippet = quizSnippet2(accumulated, threshold);
+      if (!snippet)
+        return;
+      const anchor = event.contentChanges[event.contentChanges.length - 1];
+      await startInlineQuiz(
+        context,
+        editor,
+        snippet,
+        insertedRange(anchor?.range.start ?? new vscode9.Position(0, 0), snippet)
+      );
+      return;
+    }
+    windows.addStream(windowKey, inserted, start);
+    armStream(context, windowKey, event.document);
+  });
+  context.subscriptions.push(disposable);
+}
+function armStream(context, key2, document) {
+  clearStreamTimer(key2);
+  streamTimers.set(key2, setTimeout(() => {
+    streamTimers.delete(key2);
+    void flushStream(context, key2, document);
+  }, STREAM_QUIET_MS));
+}
+async function flushStream(context, key2, document) {
+  const total = windows.stream(key2);
+  windows.clearStream(key2);
+  if (!total)
+    return;
+  if (document.uri.scheme === "file" && isAgentClaimed(document.uri.fsPath)) {
+    return;
+  }
+  const snippet = quizSnippet2(total, getCharThreshold());
+  if (!snippet) {
+    if (document.uri.scheme === "file") {
+      noteAccepted(document.uri.fsPath, document.getText());
+    }
+    return;
+  }
+  if (state.quizActive || state.processing)
+    return;
+  const editor = vscode9.window.visibleTextEditors.find((item) => item.document === document) ?? vscode9.window.activeTextEditor;
+  if (!editor || editor.document !== document) {
+    if (document.uri.scheme === "file")
+      noteAccepted(document.uri.fsPath, document.getText());
+    return;
+  }
+  const full = document.getText();
+  const at = full.slice(total.start, total.start + snippet.length) === snippet ? total.start : full.indexOf(snippet);
+  const placed = at >= 0 ? new vscode9.Range(document.positionAt(at), document.positionAt(at + snippet.length)) : insertedRange(new vscode9.Position(0, 0), "");
+  await startInlineQuiz(context, editor, snippet, placed);
+}
+async function startInlineQuiz(context, editor, snippet, placed) {
+  const windowKey = documentKey(editor.document);
+  if (wasJustAccepted(snippet)) {
+    windows.clear(windowKey);
+    return;
+  }
+  if (state.bypassArmed) {
+    setBypassArmed(false);
+    windows.clear(windowKey);
+    if (editor.document.uri.scheme === "file") {
+      noteAccepted(editor.document.uri.fsPath, editor.document.getText());
+    }
+    return;
+  }
+  if (looksLikeAgentInvocation(snippet)) {
+    if (editor.document.getText(placed) === snippet) {
+      state.suppressEditGuard = true;
+      await editor.edit((builder) => {
+        builder.delete(placed);
+      });
+      state.suppressEditGuard = false;
+    }
+    windows.clear(windowKey);
+    return;
+  }
+  if (editor.document.uri.scheme === "file") {
+    markEditorGate(editor.document.uri.fsPath, snippet);
+  }
+  clearStreamTimer(windowKey);
+  windows.clear(windowKey);
+  setQuizActive(true);
+  state.processing = true;
+  const prepared = beginQuestion(
+    context,
+    snippet,
+    editor.document.languageId,
+    void 0,
+    editor.document.uri.scheme === "file" ? editor.document.uri.fsPath : void 0
+  );
+  const current = editor.document.getText();
+  const startOffset = editor.document.offsetAt(placed.start);
+  const endOffset = editor.document.offsetAt(placed.end);
+  const before = current.slice(0, startOffset) + current.slice(endOffset);
+  const lock = lockDocument(editor.document, before);
+  try {
+    const passed = await runComprehensionGate(
+      snippet,
+      context,
+      editor.document.languageId,
+      {
+        source: "inline",
+        shape: "general",
+        groupId: (0, import_node_crypto4.randomUUID)(),
+        filePath: editor.document.uri.scheme === "file" ? editor.document.uri.fsPath : void 0,
+        prepared,
+        editor,
+        range: placed
+      }
+    );
+    if (passed) {
+      lock.accept();
+      rememberAcceptedSnippet(snippet);
+    }
+    lock.release();
+    if (!passed && editor.document.getText(placed) === snippet) {
+      state.suppressEditGuard = true;
+      await editor.edit((builder) => {
+        builder.delete(placed);
+      });
+      state.suppressEditGuard = false;
+    }
+  } finally {
+    lock.release();
+    if (editor.document.uri.scheme === "file") {
+      try {
+        noteAccepted(editor.document.uri.fsPath, editor.document.getText());
+      } catch {
+      }
+    }
+    state.processing = false;
+    state.suppressEditGuard = false;
+    setQuizActive(false);
+    await quizDeferred(context);
+  }
+}
+async function quizDeferred(context) {
+  const next = deferred.shift();
+  if (!next) {
+    return;
+  }
+  setQuizActive(true);
+  state.processing = true;
+  try {
+    const passed = await runComprehensionGate(
+      next.snippet,
+      context,
+      next.document.languageId,
+      {
+        source: "inline",
+        shape: "general",
+        groupId: (0, import_node_crypto4.randomUUID)(),
+        filePath: next.document.uri.scheme === "file" ? next.document.uri.fsPath : void 0
+      }
+    );
+    if (passed) {
+      const end = next.document.lineAt(Math.max(0, next.document.lineCount - 1)).range.end;
+      const work = new vscode9.WorkspaceEdit();
+      work.insert(next.document.uri, end, next.snippet);
+      state.suppressEditGuard = true;
+      await vscode9.workspace.applyEdit(work);
+      rememberAcceptedSnippet(next.snippet);
+    }
+  } finally {
+    state.suppressEditGuard = false;
+    state.processing = false;
+    setQuizActive(false);
+    if (deferred.length > 0) {
+      await quizDeferred(context);
+    }
+  }
 }
 
 // src/agentGuard.ts
@@ -7592,15 +7930,15 @@ function sourceKey(file, source) {
   return `${file}\0${source.length}\0${hash >>> 0}`;
 }
 async function analyzeFile(file, source, options) {
-  const key = sourceKey(file, source);
-  const cached = analysisCache.get(key);
+  const key2 = sourceKey(file, source);
+  const cached = analysisCache.get(key2);
   if (cached) {
     return cached;
   }
   const inspected = await inspect(file, source, options);
   linkAndScore(inspected.drafts);
   inspected.analysis.units.sort(compareUnits);
-  analysisCache.set(key, inspected.analysis);
+  analysisCache.set(key2, inspected.analysis);
   if (analysisCache.size > ANALYSIS_CACHE_MAX) {
     const oldest = analysisCache.keys().next().value;
     if (oldest) {
@@ -7635,10 +7973,10 @@ function fileEdges(files) {
         const target = owner.get(call);
         if (!target || target === file.file)
           continue;
-        const key = file.file + "\0" + target;
-        if (seen.has(key))
+        const key2 = file.file + "\0" + target;
+        if (seen.has(key2))
           continue;
-        seen.add(key);
+        seen.add(key2);
         edges.push({ from: file.file, to: target, kind: "call" });
       }
     }
@@ -7928,18 +8266,18 @@ function draftPlan(units, preset, opts) {
   let covered = 0;
   let remaining = rules.budget;
   const emit = (unit2, type) => {
-    const key = slotKey(unit2.file, unit2.unit);
-    if (seen.has(key))
+    const key2 = slotKey(unit2.file, unit2.unit);
+    if (seen.has(key2))
       return;
-    seen.add(key);
+    seen.add(key2);
     const slot = makeSlot(unit2, type, concepts2?.get(unit2.unit));
     slots.push(slot);
     covered += coveredBySlot(unit2, slot.points, groups.get(unit2));
     remaining -= slot.estimatedSeconds;
   };
   for (const unit2 of considered) {
-    const key = slotKey(unit2.file, unit2.unit);
-    if (seen.has(key))
+    const key2 = slotKey(unit2.file, unit2.unit);
+    if (seen.has(key2))
       continue;
     const group = groups.get(unit2);
     if (group && group.representative !== unit2)
@@ -8029,15 +8367,15 @@ function checkShapeFor(prefs) {
 function collapseEdits(edits) {
   const byPath = /* @__PURE__ */ new Map();
   for (const edit of edits) {
-    const key = normPath(edit.filePath);
-    const prior = byPath.get(key);
+    const key2 = normPath(edit.filePath);
+    const prior = byPath.get(key2);
     if (!prior) {
-      byPath.set(key, edit);
+      byPath.set(key2, edit);
       continue;
     }
     const previous = prior.restore?.previous ?? edit.restore?.previous;
     const next = edit.restore?.next ?? edit.next ?? prior.restore?.next ?? prior.next;
-    byPath.set(key, {
+    byPath.set(key2, {
       ...edit,
       snippet: joinSnippet(prior.snippet, edit.snippet),
       hunks: [...prior.hunks, ...edit.hunks],
@@ -8157,16 +8495,16 @@ function parseMaybe2(value) {
     return void 0;
   }
 }
-function stringField2(record, key) {
+function stringField2(record, key2) {
   if (!record) {
     return "";
   }
-  const value = record[key];
+  const value = record[key2];
   return typeof value === "string" ? value : "";
 }
 
 // src/walkthrough.ts
-var vscode10 = __toESM(require("vscode"));
+var vscode12 = __toESM(require("vscode"));
 init_remember();
 
 // src/memory/projectMap.ts
@@ -8244,7 +8582,7 @@ var import_crypto2 = require("crypto");
 var fs5 = __toESM(require("fs"));
 var import_os2 = require("os");
 var path6 = __toESM(require("path"));
-var vscode9 = __toESM(require("vscode"));
+var vscode10 = __toESM(require("vscode"));
 
 // src/memory/codeIndex.ts
 var fs4 = __toESM(require("fs"));
@@ -8318,11 +8656,11 @@ function extractSymbols(path9, source) {
         continue;
       }
       const name = match[1];
-      const key = pattern.kind + ":" + name + ":" + (i + 1);
-      if (seen.has(key)) {
+      const key2 = pattern.kind + ":" + name + ":" + (i + 1);
+      if (seen.has(key2)) {
         break;
       }
-      seen.add(key);
+      seen.add(key2);
       found.push({
         path: path9,
         name,
@@ -8375,7 +8713,7 @@ var SOURCE_EXT = /* @__PURE__ */ new Set([
   ".cpp"
 ]);
 function repoKey() {
-  const folder = vscode9.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "none";
+  const folder = vscode10.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "none";
   return folder.replace(/[^a-z0-9]+/gi, "_").slice(-80);
 }
 function indexPath(context) {
@@ -8399,8 +8737,8 @@ function dataDir() {
   return process.env.DRAWBRIDGE_DATA_DIR ?? path6.join((0, import_os2.homedir)(), ".drawbridge");
 }
 function projectIdFor(filePath) {
-  const file = filePath ? vscode9.Uri.file(filePath) : void 0;
-  const folder = file ? vscode9.workspace.getWorkspaceFolder(file) : vscode9.workspace.workspaceFolders?.[0];
+  const file = filePath ? vscode10.Uri.file(filePath) : void 0;
+  const folder = file ? vscode10.workspace.getWorkspaceFolder(file) : vscode10.workspace.workspaceFolders?.[0];
   return (0, import_crypto2.createHash)("sha256").update(folder?.uri.toString() ?? "unassigned").digest("hex");
 }
 function writeIndex(context, index, filePath) {
@@ -8428,7 +8766,7 @@ function indexFile(context, filePath, source) {
   return index.chunks.filter((chunk) => chunk.path === relative3).length;
 }
 async function indexWorkspace(context) {
-  const files = await vscode9.workspace.findFiles(
+  const files = await vscode10.workspace.findFiles(
     "**/*.{ts,tsx,js,jsx,py,go,java,rs,c,h,cpp}",
     "**/{node_modules,dist,out,.git}/**",
     200
@@ -8471,11 +8809,172 @@ function searchCode(context, query, limit = 5) {
   }));
 }
 function relativePath(filePath) {
-  const folder = vscode9.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const folder = vscode10.workspace.workspaceFolders?.[0]?.uri.fsPath;
   if (folder && filePath.startsWith(folder)) {
     return path6.relative(folder, filePath).replace(/\\/g, "/");
   }
   return filePath.replace(/\\/g, "/");
+}
+
+// src/license/publicKey.ts
+var LICENSE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAKszahkdL8EDH4vw3AQGtVoz5lnb9N+XcENNBf90vTh0=
+-----END PUBLIC KEY-----
+`;
+
+// src/license/jwt.ts
+var import_node_crypto5 = require("node:crypto");
+function key(value, priv) {
+  if (typeof value !== "string")
+    return value;
+  return priv ? (0, import_node_crypto5.createPrivateKey)(value) : (0, import_node_crypto5.createPublicKey)(value);
+}
+function readEntitlement(publicKey, token) {
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts.some((part) => part.length === 0))
+    return null;
+  try {
+    const ok = (0, import_node_crypto5.verify)(
+      null,
+      Buffer.from(parts[0] + "." + parts[1]),
+      key(publicKey, false),
+      Buffer.from(parts[2], "base64url")
+    );
+    if (!ok)
+      return null;
+    const parsed = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+// src/license/entitlement.ts
+var LICENSE_API = process.env.DRAWBRIDGE_LICENSE_API || "https://drawbrdge.com";
+var GRACE_MS = 7 * 24 * 60 * 60 * 1e3;
+var PRO = /* @__PURE__ */ new Set(["interview", "strictness"]);
+function verificationKey() {
+  return process.env.DRAWBRIDGE_LICENSE_PUBLIC_KEY || LICENSE_PUBLIC_KEY;
+}
+function upgradeUrl() {
+  return LICENSE_API.replace(/\/$/, "");
+}
+function featuresFromToken(token, publicKey, now) {
+  if (!token)
+    return [];
+  const claims2 = readEntitlement(publicKey, token);
+  if (!claims2 || claims2.typ !== "entitlement" || !Array.isArray(claims2.features))
+    return [];
+  if (typeof claims2.exp !== "number" || now > claims2.exp * 1e3 + GRACE_MS)
+    return [];
+  return claims2.features.filter((feature) => typeof feature === "string" && PRO.has(feature));
+}
+var cachedToken = null;
+function rememberToken(token) {
+  cachedToken = token;
+}
+function hasFeature(name, now = Date.now()) {
+  return featuresFromToken(cachedToken, verificationKey(), now).includes(name);
+}
+function effectiveStrictness(requested, entitled) {
+  const text = requested?.trim().toLowerCase();
+  const value = text === "lenient" || text === "strict" ? text : "standard";
+  return !entitled && value !== "standard" ? "standard" : value;
+}
+
+// src/license/session.ts
+var vscode11 = __toESM(require("vscode"));
+var TOKEN_KEY = "comprehensionGuard.licenseToken";
+var REFRESH_KEY = "comprehensionGuard.licenseRefresh";
+async function post(route, body) {
+  const response = await fetch(LICENSE_API.replace(/\/$/, "") + route, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15e3)
+  });
+  const value = await response.json().catch(() => ({}));
+  return { status: response.status, body: value && typeof value === "object" ? value : {} };
+}
+function trusted(token) {
+  return typeof token === "string" && readEntitlement(verificationKey(), token) !== null;
+}
+async function storeIssued(context, body) {
+  if (!trusted(body.token))
+    return false;
+  rememberToken(body.token);
+  await context.secrets.store(TOKEN_KEY, body.token);
+  if (typeof body.refreshToken === "string" && body.refreshToken)
+    await context.secrets.store(REFRESH_KEY, body.refreshToken);
+  return true;
+}
+async function refreshLicense(context) {
+  const token = await context.secrets.get(TOKEN_KEY);
+  rememberToken(token ?? null);
+  const refresh = await context.secrets.get(REFRESH_KEY);
+  if (!refresh)
+    return;
+  try {
+    const result = await post("/api/token", { refreshToken: refresh });
+    if (result.status === 401 || result.status === 402 || result.status === 403) {
+      rememberToken(null);
+      await context.secrets.delete(TOKEN_KEY);
+      await context.secrets.delete(REFRESH_KEY);
+      return;
+    }
+    if (result.status === 200)
+      await storeIssued(context, result.body);
+  } catch {
+  }
+}
+async function signInToSubscription(context) {
+  const email = await vscode11.window.showInputBox({ prompt: "Email on your DrawBridge subscription", ignoreFocusOut: true });
+  if (!email)
+    return;
+  let sent;
+  try {
+    sent = await post("/api/signin", { email: email.trim() });
+  } catch {
+    void vscode11.window.showErrorMessage("Comprehension Guard: the license service is unavailable.");
+    return;
+  }
+  if (sent.status !== 200) {
+    const reason = typeof sent.body.error === "string" ? sent.body.error : "Could not send a sign-in code.";
+    void vscode11.window.showErrorMessage("Comprehension Guard: " + reason);
+    return;
+  }
+  const code = await vscode11.window.showInputBox({ prompt: "Sign-in code from that email", ignoreFocusOut: true });
+  if (!code)
+    return;
+  const result = await post("/api/token", { email: email.trim(), code: code.trim() });
+  if (result.status !== 200 || !await storeIssued(context, result.body)) {
+    const reason = typeof result.body.error === "string" ? result.body.error : "That code did not activate Pro.";
+    void vscode11.window.showErrorMessage("Comprehension Guard: " + reason);
+    return;
+  }
+  const features = featuresFromToken(String(result.body.token), verificationKey(), Date.now());
+  void vscode11.window.showInformationMessage(features.length ? "Comprehension Guard: DrawBridge Pro is active in this editor." : "Comprehension Guard: signed in, but that subscription is not active.");
+}
+async function manageSubscription() {
+  const email = await vscode11.window.showInputBox({ prompt: "Email on your DrawBridge subscription", ignoreFocusOut: true });
+  if (!email)
+    return;
+  try {
+    const result = await post("/api/portal", { email: email.trim() });
+    const url = typeof result.body.url === "string" ? result.body.url : "";
+    if (result.status !== 200 || !url.startsWith("https://")) {
+      void vscode11.window.showErrorMessage("Comprehension Guard: " + (typeof result.body.error === "string" ? result.body.error : "Could not open billing."));
+      return;
+    }
+    await vscode11.env.openExternal(vscode11.Uri.parse(url));
+  } catch {
+    void vscode11.window.showErrorMessage("Comprehension Guard: the license service is unavailable.");
+  }
+}
+async function offerUpgrade(message) {
+  const choice = await vscode11.window.showWarningMessage(message, "Upgrade");
+  if (choice === "Upgrade")
+    await vscode11.env.openExternal(vscode11.Uri.parse(upgradeUrl()));
 }
 
 // src/walkthrough.ts
@@ -8507,7 +9006,7 @@ async function offerWalkthrough(context, edits) {
     session: 0
   };
   saved.groups = sessionsFor(saved, getMastery(context));
-  const choice = await vscode10.window.showInformationMessage(
+  const choice = await vscode12.window.showInformationMessage(
     `${saved.project}: ${saved.files.length} files changed. Walk through the important parts in short sessions?`,
     "Start session 1",
     "Later today",
@@ -8535,7 +9034,7 @@ async function resumeWalkthrough(context) {
   if (saved.session >= remaining.length) {
     return;
   }
-  const choice = await vscode10.window.showInformationMessage(
+  const choice = await vscode12.window.showInformationMessage(
     "Comprehension Guard: walkthrough session " + (saved.session + 1) + " is ready.",
     "Start",
     "Later"
@@ -8586,7 +9085,7 @@ async function runWalkSession(context, saved) {
     saved.session += 1;
     if (saved.session >= plan.length) {
       await context.globalState.update(WALK_KEY, void 0);
-      void vscode10.window.showInformationMessage("Comprehension Guard: walkthrough finished.");
+      void vscode12.window.showInformationMessage("Comprehension Guard: walkthrough finished.");
       return;
     }
     await context.globalState.update(WALK_KEY, saved);
@@ -8606,22 +9105,26 @@ function sessionsFor(saved, mastery) {
 function collapse(edits) {
   const byPath = /* @__PURE__ */ new Map();
   for (const edit of edits) {
-    const key = walkPathKey(edit.filePath);
+    const key2 = walkPathKey(edit.filePath);
     const display = edit.filePath.replace(/\\/g, "/");
-    const prev = byPath.get(key);
+    const prev = byPath.get(key2);
     if (prev) {
       prev.snippet += "\n" + edit.snippet;
     } else {
-      byPath.set(key, { path: display, snippet: edit.snippet });
+      byPath.set(key2, { path: display, snippet: edit.snippet });
     }
   }
   return [...byPath.values()];
 }
 function projectName() {
-  const folder = vscode10.workspace.workspaceFolders?.[0]?.name;
+  const folder = vscode12.workspace.workspaceFolders?.[0]?.name;
   return folder ?? "this project";
 }
 async function buildPrepSet(context, kind) {
+  if (kind === "interview" && !hasFeature("interview")) {
+    await offerUpgrade("Interview prep is part of DrawBridge Pro.");
+    return;
+  }
   const weak = getMastery(context).slice().sort((a, b) => a.mastery - b.mastery).slice(0, 3);
   const hits = searchCode(context, weak.map((row) => row.concept).join(" ") || "main", 3);
   const questions = [];
@@ -8644,12 +9147,12 @@ async function buildPrepSet(context, kind) {
     }
   }
   if (questions.length === 0) {
-    void vscode10.window.showWarningMessage("Comprehension Guard: index the codebase before building a prep set.");
+    void vscode12.window.showWarningMessage("Comprehension Guard: index the codebase before building a prep set.");
     return;
   }
   queuePrepSet(context, kind, projectName(), questions);
   void recordPrepSet(context, kind, projectName(), questions);
-  void vscode10.window.showInformationMessage(
+  void vscode12.window.showInformationMessage(
     "Comprehension Guard: saved a " + kind + " prep set (" + questions.length + " questions). judge " + getJudgeConfigId()
   );
 }
@@ -8659,7 +9162,7 @@ async function offerLoginRecall(context) {
   if (!card?.topic) {
     return;
   }
-  const choice = await vscode10.window.showInformationMessage(
+  const choice = await vscode12.window.showInformationMessage(
     "Review " + card.topic + "? It is due based on your last check.",
     "Review",
     "Later"
@@ -8672,7 +9175,7 @@ async function offerLoginRecall(context) {
 async function startRecall(context, topic) {
   const card = getCards(context).find((item) => item.topic === topic);
   if (!card?.topic) {
-    void vscode10.window.showWarningMessage("Comprehension Guard: that review topic is not on this computer.");
+    void vscode12.window.showWarningMessage("Comprehension Guard: that review topic is not on this computer.");
     return;
   }
   const snippet = [
@@ -8697,7 +9200,7 @@ async function startRecall(context, topic) {
   }));
   const questions = built.filter((question) => question !== null);
   if (questions.length === 0) {
-    void vscode10.window.showWarningMessage("Comprehension Guard: could not write the review questions.");
+    void vscode12.window.showWarningMessage("Comprehension Guard: could not write the review questions.");
     return;
   }
   await runSession(context, {
@@ -8737,16 +9240,16 @@ function registerAgentGuard(context) {
     if (isCoveredByEditorGate(edit.filePath, snippet) || isCoveredByEditorGate(edit.filePath, edit.snippet)) {
       return;
     }
-    const key = normPath(edit.filePath) + "\0" + snippet;
-    if (queue.some((item) => item.key === key)) {
+    const key2 = normPath(edit.filePath) + "\0" + snippet;
+    if (queue.some((item) => item.key === key2)) {
       return;
     }
-    if (heldKeys.has(key)) {
+    if (heldKeys.has(key2)) {
       void revertEdit(edit);
       return;
     }
     holdPath(edit.filePath);
-    queue.push({ ...edit, snippet, key, lineCount, group });
+    queue.push({ ...edit, snippet, key: key2, lineCount, group });
     if (batchTimer) {
       clearTimeout(batchTimer);
     }
@@ -8892,7 +9395,7 @@ function registerAgentGuard(context) {
       for (const edit of batch) {
         releasePath(edit.filePath);
       }
-      await vscode11.commands.executeCommand("setContext", "comprehensionGuard.holdingCode", false);
+      await vscode13.commands.executeCommand("setContext", "comprehensionGuard.holdingCode", false);
       if (reviewQueue.length > 0) {
         scheduleReview();
       }
@@ -8980,19 +9483,19 @@ function registerAgentGuard(context) {
     const delay3 = pending.size <= 1 ? 160 : DISK_FALLBACK_DELAY_MS;
     flushTimer = setTimeout(flushPending, delay3);
   };
-  for (const doc of vscode11.workspace.textDocuments) {
+  for (const doc of vscode13.workspace.textDocuments) {
     rememberOpen(doc, pending);
   }
   context.subscriptions.push(
-    vscode11.workspace.onDidOpenTextDocument((doc) => rememberOpen(doc, pending))
+    vscode13.workspace.onDidOpenTextDocument((doc) => rememberOpen(doc, pending))
   );
   context.subscriptions.push(
-    vscode11.workspace.onDidChangeTextDocument((event) => {
+    vscode13.workspace.onDidChangeTextDocument((event) => {
       observeDocument(event, pending, scheduleFlush);
     })
   );
   context.subscriptions.push(
-    vscode11.commands.registerCommand("comprehensionGuard.installAgentHooks", () => {
+    vscode13.commands.registerCommand("comprehensionGuard.installAgentHooks", () => {
       void installAgentHooks(context, home);
     })
   );
@@ -9049,7 +9552,7 @@ async function offerHeldEdits(home, enqueue2) {
   if (edits.length === 0 || !isEnabled()) {
     return;
   }
-  const choice = await vscode11.window.showInformationMessage(
+  const choice = await vscode13.window.showInformationMessage(
     "Comprehension Guard: " + edits.length + " agent edit" + (edits.length === 1 ? "" : "s") + " still need a check.",
     "Check them",
     "Discard"
@@ -9083,17 +9586,20 @@ function observeDocument(event, pending, scheduleFlush) {
   if (state.suppressEditGuard || state.processing || isAgentClaimed(fsPath)) {
     return;
   }
-  const key = normPath(fsPath);
+  const key2 = normPath(fsPath);
   const current = doc.getText();
   if (!isEnabled()) {
-    if (!pending.has(key)) {
+    if (!pending.has(key2)) {
       noteAccepted(fsPath, current);
     }
     return;
   }
-  const tracked = pending.get(key);
+  if (hasOpenStream(fsPath)) {
+    return;
+  }
+  const tracked = pending.get(key2);
   if (tracked) {
-    pending.set(key, {
+    pending.set(key2, {
       fsPath,
       previous: tracked.previous,
       current,
@@ -9103,7 +9609,7 @@ function observeDocument(event, pending, scheduleFlush) {
     return;
   }
   const previous = acceptedText(fsPath);
-  const active = vscode11.window.activeTextEditor;
+  const active = vscode13.window.activeTextEditor;
   const isActive = !!active && active.document === doc;
   const threshold = getCharThreshold();
   let totalInserted = 0;
@@ -9127,7 +9633,7 @@ function observeDocument(event, pending, scheduleFlush) {
   if (!equivalentText(onDisk, current)) {
     const added = previous === void 0 ? "" : diffAddedText(previous, current);
     if (added.length >= threshold && !isUndoRedo(event) && !isIgnoredCodePath(fsPath)) {
-      pending.set(key, { fsPath, previous: previous ?? "", current, snippet: added });
+      pending.set(key2, { fsPath, previous: previous ?? "", current, snippet: added });
       scheduleFlush();
       return;
     }
@@ -9156,7 +9662,7 @@ function observeDocument(event, pending, scheduleFlush) {
     noteAccepted(fsPath, current);
     return;
   }
-  pending.set(key, { fsPath, previous, current, snippet });
+  pending.set(key2, { fsPath, previous, current, snippet });
   scheduleFlush();
 }
 function rememberOpen(doc, pending) {
@@ -9199,7 +9705,7 @@ async function runGeneralReview(context, edits, chunks) {
   }
   for (let index = 0; index < asked.length; index += 1) {
     const item = asked[index];
-    void vscode11.window.setStatusBarMessage(
+    void vscode13.window.setStatusBarMessage(
       `Comprehension Guard: question ${index + 1} of ${asked.length}.`,
       4e3
     );
@@ -9219,14 +9725,14 @@ async function runGeneralReview(context, edits, chunks) {
     markEditorGate(edit.filePath, edit.snippet);
     const inserted = await applyHeldEdit(edit);
     if (!inserted) {
-      void vscode11.window.showWarningMessage(
+      void vscode13.window.showWarningMessage(
         "Comprehension Guard: the check was passed, but the generated code could not be written into the file."
       );
     }
   }
 }
 async function runChunkReview(context, edits, chunks) {
-  await vscode11.commands.executeCommand("setContext", "comprehensionGuard.holdingCode", true);
+  await vscode13.commands.executeCommand("setContext", "comprehensionGuard.holdingCode", true);
   const locks = /* @__PURE__ */ new Map();
   const groupId = crypto2.randomUUID();
   const targets = reviewTargets(chunks, { code: "", filePath: chunks[0]?.filePath ?? "" });
@@ -9242,18 +9748,18 @@ async function runChunkReview(context, edits, chunks) {
   try {
     for (const edit of edits) {
       try {
-        const doc = await vscode11.workspace.openTextDocument(vscode11.Uri.file(edit.filePath));
+        const doc = await vscode13.workspace.openTextDocument(vscode13.Uri.file(edit.filePath));
         locks.set(normPath(edit.filePath), lockDocument(doc));
       } catch {
       }
     }
     for (let index = 0; index < targets.length; index += 1) {
       const target = targets[index];
-      const doc = await vscode11.workspace.openTextDocument(vscode11.Uri.file(target.filePath));
-      const editor = await vscode11.window.showTextDocument(doc, { preview: false, preserveFocus: false });
+      const doc = await vscode13.workspace.openTextDocument(vscode13.Uri.file(target.filePath));
+      const editor = await vscode13.window.showTextDocument(doc, { preview: false, preserveFocus: false });
       const range = lineRange(doc, target.startLine ?? 1, target.endLine ?? target.startLine ?? 1);
-      editor.revealRange(range, vscode11.TextEditorRevealType.InCenter);
-      void vscode11.window.setStatusBarMessage(
+      editor.revealRange(range, vscode13.TextEditorRevealType.InCenter);
+      void vscode13.window.setStatusBarMessage(
         `Comprehension Guard: ${target.unit} (${index + 1} of ${targets.length}).`,
         4e3
       );
@@ -9286,7 +9792,7 @@ async function runChunkReview(context, edits, chunks) {
       }
       markEditorGate(edit.filePath, edit.snippet);
     }
-    void vscode11.window.showInformationMessage("Comprehension Guard: chunk checks passed. The generated code stays.");
+    void vscode13.window.showInformationMessage("Comprehension Guard: chunk checks passed. The generated code stays.");
   } finally {
     for (const lock of locks.values()) {
       lock.release();
@@ -9296,7 +9802,7 @@ async function runChunkReview(context, edits, chunks) {
 function lineRange(document, startLine, endLine) {
   const start = Math.max(0, startLine - 1);
   const end = Math.min(document.lineCount - 1, Math.max(start, endLine - 1));
-  return new vscode11.Range(new vscode11.Position(start, 0), document.lineAt(end).range.end);
+  return new vscode13.Range(new vscode13.Position(start, 0), document.lineAt(end).range.end);
 }
 async function runAgentQuiz(context, edit, home) {
   const open = findOpen(edit.filePath);
@@ -9351,7 +9857,7 @@ async function runAgentQuiz(context, edit, home) {
     }
   };
   try {
-    void vscode11.window.setStatusBarMessage(
+    void vscode13.window.setStatusBarMessage(
       "Comprehension Guard: checking code from " + agentLabel(edit.agent) + ".",
       4e3
     );
@@ -9359,9 +9865,9 @@ async function runAgentQuiz(context, edit, home) {
     const withheld = alreadyHeld || await revertEdit(prepared);
     let language;
     try {
-      const doc = await vscode11.workspace.openTextDocument(vscode11.Uri.file(edit.filePath));
+      const doc = await vscode13.workspace.openTextDocument(vscode13.Uri.file(edit.filePath));
       language = doc.languageId;
-      await vscode11.window.showTextDocument(doc, {
+      await vscode13.window.showTextDocument(doc, {
         preview: false,
         preserveFocus: false
       });
@@ -9382,7 +9888,7 @@ async function runAgentQuiz(context, edit, home) {
       if (inserted) {
         await clearHeld(home, edit.filePath);
       } else {
-        void vscode11.window.showWarningMessage(
+        void vscode13.window.showWarningMessage(
           "Comprehension Guard: the check was passed, but the generated code could not be written into the file."
         );
       }
@@ -9390,7 +9896,7 @@ async function runAgentQuiz(context, edit, home) {
       const reverted = await revertEdit(prepared);
       if (!reverted) {
         await rememberFile(edit.filePath);
-        void vscode11.window.showWarningMessage(
+        void vscode13.window.showWarningMessage(
           "Comprehension Guard: the check did not pass, but the file had already changed again so it was left as-is."
         );
       } else {
@@ -9402,7 +9908,7 @@ async function runAgentQuiz(context, edit, home) {
     }
   } catch {
     unlock();
-    void vscode11.window.showWarningMessage(
+    void vscode13.window.showWarningMessage(
       "Comprehension Guard: the check stopped early. The generated code is still held and was not written into the file."
     );
   } finally {
@@ -9443,7 +9949,7 @@ async function revertEdit(edit) {
     const disk2 = await readText(edit.filePath);
     if (disk2 !== void 0 && equivalentText(disk2, edit.next)) {
       try {
-        await vscode11.workspace.fs.delete(vscode11.Uri.file(edit.filePath), { useTrash: true });
+        await vscode13.workspace.fs.delete(vscode13.Uri.file(edit.filePath), { useTrash: true });
       } catch {
         return false;
       }
@@ -9497,10 +10003,10 @@ async function writeBack(fsPath, next, _expected) {
   return true;
 }
 async function replaceDocument(doc, text) {
-  const full = new vscode11.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
-  const edit = new vscode11.WorkspaceEdit();
+  const full = new vscode13.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+  const edit = new vscode13.WorkspaceEdit();
   edit.replace(doc.uri, full, text);
-  return vscode11.workspace.applyEdit(edit);
+  return vscode13.workspace.applyEdit(edit);
 }
 async function installAgentHooks(context, home) {
   const sourcePath = path7.join(context.extensionPath, "hook", "notify.js");
@@ -9508,7 +10014,7 @@ async function installAgentHooks(context, home) {
   try {
     scriptSource = await fs6.promises.readFile(sourcePath, "utf8");
   } catch {
-    void vscode11.window.showErrorMessage(
+    void vscode13.window.showErrorMessage(
       "Comprehension Guard: notifier script is missing from the extension install."
     );
     return;
@@ -9517,7 +10023,7 @@ async function installAgentHooks(context, home) {
   try {
     pauseSource = await fs6.promises.readFile(path7.join(context.extensionPath, "hook", "pause.js"), "utf8");
   } catch {
-    void vscode11.window.showWarningMessage(
+    void vscode13.window.showWarningMessage(
       "Comprehension Guard: pause script is missing from the extension install. Agent pause was not installed."
     );
   }
@@ -9553,9 +10059,9 @@ async function installAgentHooks(context, home) {
   if (nodePath === "node") {
     parts.push("Node was not found on PATH; the hook command uses `node` and will fail until it is installed.");
   }
-  void vscode11.window.showInformationMessage("Comprehension Guard: " + parts.join(" "));
+  void vscode13.window.showInformationMessage("Comprehension Guard: " + parts.join(" "));
   if (plan.errors.length > 0) {
-    void vscode11.window.showWarningMessage(
+    void vscode13.window.showWarningMessage(
       "Comprehension Guard: " + plan.errors.join(" ")
     );
   }
@@ -9623,7 +10129,7 @@ function startTransport(home, onEvent, onPause) {
     });
   });
   server.on("error", () => {
-    void vscode11.window.showWarningMessage(
+    void vscode13.window.showWarningMessage(
       "Comprehension Guard: could not listen for AI agent edits. Hook events will queue on disk until the editor is restarted."
     );
   });
@@ -9692,17 +10198,17 @@ function continueWire() {
   return { allow: true, reason: "continue", userMessage: "", agentMessage: "" };
 }
 function readAgentPause() {
-  return vscode11.workspace.getConfiguration("comprehensionGuard").get("agentPause", true);
+  return vscode13.workspace.getConfiguration("comprehensionGuard").get("agentPause", true);
 }
 function readPreset() {
-  const value = vscode11.workspace.getConfiguration("comprehensionGuard").get("checkPreset", "standard");
+  const value = vscode13.workspace.getConfiguration("comprehensionGuard").get("checkPreset", "standard");
   if (value === "quick" || value === "standard" || value === "deep") {
     return value;
   }
   return "standard";
 }
 function readPreferences() {
-  const config = vscode11.workspace.getConfiguration("comprehensionGuard");
+  const config = vscode13.workspace.getConfiguration("comprehensionGuard");
   const profile = activeContext ? getProfile(activeContext) : {};
   const settingLanguage = (config.get("preferredLanguage", "") ?? "").trim();
   const settingStrict = (config.get("strictness", "") ?? "").trim();
@@ -9717,7 +10223,7 @@ function readPreferences() {
   return {
     preset: readPreset(),
     preferredLanguage: settingLanguage || profile.preferredLanguage,
-    strictness: profile.strictness || settingStrict || "standard",
+    strictness: effectiveStrictness(profile.strictness || settingStrict || "standard", hasFeature("strictness")),
     examDate: profile.examDate,
     interviewDate: profile.interviewDate,
     masteryByConcept
@@ -9818,7 +10324,7 @@ async function rememberFile(fsPath) {
 }
 function findOpen(fsPath) {
   const want = normPath(fsPath);
-  return vscode11.workspace.textDocuments.find(
+  return vscode13.workspace.textDocuments.find(
     (doc) => doc.uri.scheme === "file" && normPath(doc.uri.fsPath) === want
   );
 }
@@ -9866,246 +10372,17 @@ function agentLabel(agent) {
   return "an AI coding agent";
 }
 function isUndoRedo(event) {
-  return event.reason === vscode11.TextDocumentChangeReason.Undo || event.reason === vscode11.TextDocumentChangeReason.Redo;
+  return event.reason === vscode13.TextDocumentChangeReason.Undo || event.reason === vscode13.TextDocumentChangeReason.Redo;
 }
 function delay2(ms) {
   return new Promise((resolve2) => setTimeout(resolve2, ms));
-}
-
-// src/editGuard.ts
-var import_node_crypto4 = require("node:crypto");
-var vscode12 = __toESM(require("vscode"));
-
-// src/insertWindow.ts
-var InsertWindow = class {
-  constructor(windowMs, now = Date.now) {
-    this.windowMs = windowMs;
-    this.now = now;
-  }
-  buckets = /* @__PURE__ */ new Map();
-  add(key, text) {
-    const at = this.now();
-    const prev = this.buckets.get(key);
-    const fresh = prev && at - prev.at <= this.windowMs ? prev : { text: "", chars: 0, at };
-    fresh.text += text;
-    fresh.chars += text.length;
-    fresh.at = at;
-    this.buckets.set(key, fresh);
-    return { text: fresh.text, chars: fresh.chars };
-  }
-  clear(key) {
-    this.buckets.delete(key);
-  }
-};
-function insertedSpans(changes) {
-  let shift = 0;
-  const spans = [];
-  for (const change of changes) {
-    const start = change.rangeOffset + shift;
-    if (change.text.length > 0) {
-      spans.push({ start, end: start + change.text.length, text: change.text });
-    }
-    shift += change.text.length - change.rangeLength;
-  }
-  return spans;
-}
-
-// src/editGuard.ts
-var WINDOW_MS = 750;
-var windows = new InsertWindow(WINDOW_MS);
-var deferred = [];
-function guardedScheme(scheme) {
-  return scheme === "file" || scheme === "untitled" || scheme === "vscode-notebook-cell" || scheme === "vscode-remote" || scheme === "vscode-vfs";
-}
-async function deleteSpan(document, start, end) {
-  const range = new vscode12.Range(document.positionAt(start), document.positionAt(end));
-  state.suppressEditGuard = true;
-  try {
-    const work = new vscode12.WorkspaceEdit();
-    work.delete(document.uri, range);
-    await vscode12.workspace.applyEdit(work);
-  } finally {
-    state.suppressEditGuard = false;
-  }
-}
-function registerEditGuard(context) {
-  const disposable = vscode12.workspace.onDidChangeTextDocument(async (event) => {
-    if (state.suppressEditGuard || state.lockRestoring || !isEnabled()) {
-      return;
-    }
-    if (!guardedScheme(event.document.uri.scheme)) {
-      return;
-    }
-    if (event.document.uri.scheme === "file" && !event.document.isDirty) {
-      return;
-    }
-    if (event.document.uri.scheme === "file" && isAgentClaimed(event.document.uri.fsPath)) {
-      return;
-    }
-    if (state.quizActive || state.processing) {
-      const spans2 = insertedSpans(event.contentChanges.map((change) => ({
-        rangeOffset: change.rangeOffset,
-        rangeLength: change.rangeLength,
-        text: change.text
-      })));
-      const snippet2 = spans2.map((span) => span.text).join("");
-      if (snippet2.length >= getCharThreshold()) {
-        const last = spans2[spans2.length - 1];
-        if (last) {
-          await deleteSpan(event.document, last.start, last.end);
-        }
-        deferred.push({ document: event.document, snippet: snippet2 });
-      }
-      return;
-    }
-    const editor = vscode12.window.visibleTextEditors.find(
-      (item) => item.document === event.document
-    ) ?? vscode12.window.activeTextEditor;
-    if (!editor || event.document !== editor.document) {
-      return;
-    }
-    const threshold = getCharThreshold();
-    const spans = insertedSpans(event.contentChanges.map((change) => ({
-      rangeOffset: change.rangeOffset,
-      rangeLength: change.rangeLength,
-      text: change.text
-    })));
-    const inserted = spans.map((span) => span.text).join("");
-    const windowKey = event.document.uri.toString();
-    const accumulated = inserted.length > 0 ? windows.add(windowKey, inserted) : void 0;
-    const bigChange = event.contentChanges.find((change) => change.text.length >= threshold);
-    const snippet = bigChange?.text ?? (accumulated && accumulated.chars >= threshold ? accumulated.text : "");
-    if (!snippet) {
-      return;
-    }
-    if (wasJustAccepted(snippet)) {
-      windows.clear(windowKey);
-      return;
-    }
-    if (state.bypassArmed) {
-      setBypassArmed(false);
-      if (editor.document.uri.scheme === "file") {
-        noteAccepted(editor.document.uri.fsPath, editor.document.getText());
-      }
-      return;
-    }
-    const anchor = bigChange ?? event.contentChanges[event.contentChanges.length - 1];
-    const start = anchor?.range.start ?? new vscode12.Position(0, 0);
-    const placed = insertedRange(start, bigChange?.text ?? snippet);
-    if (looksLikeAgentInvocation(snippet)) {
-      if (editor.document.getText(placed) === snippet) {
-        state.suppressEditGuard = true;
-        await editor.edit((builder) => {
-          builder.delete(placed);
-        });
-        state.suppressEditGuard = false;
-      }
-      return;
-    }
-    if (editor.document.uri.scheme === "file") {
-      markEditorGate(editor.document.uri.fsPath, snippet);
-    }
-    windows.clear(windowKey);
-    setQuizActive(true);
-    state.processing = true;
-    const prepared = beginQuestion(
-      context,
-      snippet,
-      editor.document.languageId,
-      void 0,
-      editor.document.uri.scheme === "file" ? editor.document.uri.fsPath : void 0
-    );
-    const current = editor.document.getText();
-    const startOffset = editor.document.offsetAt(placed.start);
-    const endOffset = editor.document.offsetAt(placed.end);
-    const before = current.slice(0, startOffset) + current.slice(endOffset);
-    const lock = lockDocument(editor.document, before);
-    try {
-      const passed = await runComprehensionGate(
-        snippet,
-        context,
-        editor.document.languageId,
-        {
-          source: "inline",
-          shape: "general",
-          groupId: (0, import_node_crypto4.randomUUID)(),
-          filePath: editor.document.uri.scheme === "file" ? editor.document.uri.fsPath : void 0,
-          prepared,
-          editor,
-          range: placed,
-          lock
-        }
-      );
-      if (passed) {
-        lock.accept();
-        rememberAcceptedSnippet(snippet);
-      }
-      lock.release();
-      if (!passed && editor.document.getText(placed) === snippet) {
-        state.suppressEditGuard = true;
-        await editor.edit((builder) => {
-          builder.delete(placed);
-        });
-        state.suppressEditGuard = false;
-      }
-    } finally {
-      lock.release();
-      if (editor.document.uri.scheme === "file") {
-        try {
-          noteAccepted(editor.document.uri.fsPath, editor.document.getText());
-        } catch {
-        }
-      }
-      state.processing = false;
-      state.suppressEditGuard = false;
-      setQuizActive(false);
-      await quizDeferred(context);
-    }
-  });
-  context.subscriptions.push(disposable);
-}
-async function quizDeferred(context) {
-  const next = deferred.shift();
-  if (!next) {
-    return;
-  }
-  setQuizActive(true);
-  state.processing = true;
-  try {
-    const passed = await runComprehensionGate(
-      next.snippet,
-      context,
-      next.document.languageId,
-      {
-        source: "inline",
-        shape: "general",
-        groupId: (0, import_node_crypto4.randomUUID)(),
-        filePath: next.document.uri.scheme === "file" ? next.document.uri.fsPath : void 0
-      }
-    );
-    if (passed) {
-      const end = next.document.lineAt(Math.max(0, next.document.lineCount - 1)).range.end;
-      const work = new vscode12.WorkspaceEdit();
-      work.insert(next.document.uri, end, next.snippet);
-      state.suppressEditGuard = true;
-      await vscode12.workspace.applyEdit(work);
-      rememberAcceptedSnippet(next.snippet);
-    }
-  } finally {
-    state.suppressEditGuard = false;
-    state.processing = false;
-    setQuizActive(false);
-    if (deferred.length > 0) {
-      await quizDeferred(context);
-    }
-  }
 }
 
 // src/extension.ts
 init_remember();
 
 // src/mapPanel.ts
-var vscode13 = __toESM(require("vscode"));
+var vscode14 = __toESM(require("vscode"));
 init_remember();
 
 // src/memory/understanding.ts
@@ -10151,10 +10428,10 @@ function showUnderstandingMapFor(context) {
     getCards(context),
     Date.now()
   );
-  const panel = vscode13.window.createWebviewPanel(
+  const panel = vscode14.window.createWebviewPanel(
     "comprehensionGuard.map",
     "Understanding map",
-    vscode13.ViewColumn.Beside,
+    vscode14.ViewColumn.Beside,
     { enableScripts: false }
   );
   const items = rows.map((row) => {
@@ -10182,11 +10459,16 @@ init_sync();
 init_service();
 var statusBarItem;
 function activate(context) {
-  const output = vscode14.window.createOutputChannel("Comprehension Guard");
+  const output = vscode15.window.createOutputChannel("Comprehension Guard");
   context.subscriptions.push(output);
   setLogSink((line) => output.appendLine(line));
   registerDashboardSync(context);
-  context.subscriptions.push(vscode14.window.registerUriHandler({
+  void refreshLicense(context);
+  const licenseTimer = setInterval(() => {
+    void refreshLicense(context);
+  }, 6 * 60 * 60 * 1e3);
+  context.subscriptions.push({ dispose: () => clearInterval(licenseTimer) });
+  context.subscriptions.push(vscode15.window.registerUriHandler({
     handleUri(uri) {
       if (uri.path.replace(/^\//, "") !== "recall")
         return;
@@ -10196,8 +10478,8 @@ function activate(context) {
       void startRecall(context, topic);
     }
   }));
-  statusBarItem = vscode14.window.createStatusBarItem(
-    vscode14.StatusBarAlignment.Right,
+  statusBarItem = vscode15.window.createStatusBarItem(
+    vscode15.StatusBarAlignment.Right,
     100
   );
   statusBarItem.command = "comprehensionGuard.toggle";
@@ -10211,82 +10493,82 @@ function activate(context) {
   void resumeWalkthrough(context);
   void offerLoginRecall(context);
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.toggle", async () => {
-      const config = vscode14.workspace.getConfiguration("comprehensionGuard");
+    vscode15.commands.registerCommand("comprehensionGuard.toggle", async () => {
+      const config = vscode15.workspace.getConfiguration("comprehensionGuard");
       const next = !config.get("enabled", true);
       await config.update(
         "enabled",
         next,
-        vscode14.ConfigurationTarget.Global
+        vscode15.ConfigurationTarget.Global
       );
       if (!next) {
         setBypassArmed(false);
       }
       updateStatusBar();
-      vscode14.window.setStatusBarMessage(
+      vscode15.window.setStatusBarMessage(
         `Comprehension Guard ${next ? "enabled" : "disabled"}.`,
         3e3
       );
     })
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.blockCopy", () => {
-      vscode14.window.setStatusBarMessage(
+    vscode15.commands.registerCommand("comprehensionGuard.blockCopy", () => {
+      vscode15.window.setStatusBarMessage(
         "Comprehension Guard: copying and cutting are locked while this code is being checked.",
         2500
       );
     })
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.bypassNext", () => {
+    vscode15.commands.registerCommand("comprehensionGuard.bypassNext", () => {
       if (requestQuizBypass()) {
-        vscode14.window.setStatusBarMessage(
+        vscode15.window.setStatusBarMessage(
           "Comprehension Guard: quiz bypassed. The code stays.",
           4e3
         );
         return;
       }
       setBypassArmed(true);
-      vscode14.window.setStatusBarMessage(
+      vscode15.window.setStatusBarMessage(
         "Comprehension Guard: next insertion will be allowed without a check.",
         4e3
       );
     })
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand(
+    vscode15.commands.registerCommand(
       "comprehensionGuard.setApiKey",
       async () => {
         const provider = getProvider();
-        const key = await vscode14.window.showInputBox({
+        const key2 = await vscode15.window.showInputBox({
           title: "Comprehension Guard API Key",
           prompt: "API key for " + provider,
           password: true,
           ignoreFocusOut: true
         });
-        if (!key || key.trim().length === 0) {
+        if (!key2 || key2.trim().length === 0) {
           return;
         }
-        await setApiKey(context, provider, key.trim());
-        vscode14.window.showInformationMessage(
+        await setApiKey(context, provider, key2.trim());
+        vscode15.window.showInformationMessage(
           "Comprehension Guard: API key saved for " + provider + "."
         );
       }
     )
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand(
+    vscode15.commands.registerCommand(
       "comprehensionGuard.clearApiKey",
       async () => {
         await clearApiKey(context, getProvider());
-        vscode14.window.showInformationMessage(
+        vscode15.window.showInformationMessage(
           "Comprehension Guard: API key cleared for " + getProvider() + "."
         );
       }
     )
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.showStats", () => {
+    vscode15.commands.registerCommand("comprehensionGuard.showStats", () => {
       const stats = getStats(context);
       output.clear();
       output.appendLine("Comprehension Guard - Learning stats");
@@ -10319,7 +10601,7 @@ function activate(context) {
     })
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.showDueConcepts", () => {
+    vscode15.commands.registerCommand("comprehensionGuard.showDueConcepts", () => {
       const now = Date.now();
       const due = dueConcepts(context, now);
       output.clear();
@@ -10337,9 +10619,9 @@ function activate(context) {
     })
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.signIn", async () => {
-      const email = await vscode14.window.showInputBox({ prompt: "Supabase email", ignoreFocusOut: true });
-      const password = await vscode14.window.showInputBox({
+    vscode15.commands.registerCommand("comprehensionGuard.signIn", async () => {
+      const email = await vscode15.window.showInputBox({ prompt: "Supabase email", ignoreFocusOut: true });
+      const password = await vscode15.window.showInputBox({
         prompt: "Supabase password",
         password: true,
         ignoreFocusOut: true
@@ -10349,23 +10631,29 @@ function activate(context) {
       }
       try {
         const userId = await signIn(context, email.trim(), password);
-        vscode14.window.showInformationMessage("Comprehension Guard: signed in (" + userId.slice(0, 8) + ").");
+        vscode15.window.showInformationMessage("Comprehension Guard: signed in (" + userId.slice(0, 8) + ").");
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        vscode14.window.showErrorMessage("Comprehension Guard: " + message);
+        vscode15.window.showErrorMessage("Comprehension Guard: " + message);
       }
     })
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.signOut", async () => {
+    vscode15.commands.registerCommand("comprehensionGuard.subscriptionSignIn", () => signInToSubscription(context))
+  );
+  context.subscriptions.push(
+    vscode15.commands.registerCommand("comprehensionGuard.manageSubscription", () => manageSubscription())
+  );
+  context.subscriptions.push(
+    vscode15.commands.registerCommand("comprehensionGuard.signOut", async () => {
       await signOut(context);
-      vscode14.window.showInformationMessage("Comprehension Guard: signed out. Local memory stays on this computer.");
+      vscode15.window.showInformationMessage("Comprehension Guard: signed out. Local memory stays on this computer.");
     })
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.setProfile", async () => {
+    vscode15.commands.registerCommand("comprehensionGuard.setProfile", async () => {
       const current = getProfile(context);
-      const examDate = await vscode14.window.showInputBox({
+      const examDate = await vscode15.window.showInputBox({
         prompt: "Exam date (YYYY-MM-DD), or leave blank",
         value: current.examDate ?? "",
         ignoreFocusOut: true
@@ -10373,7 +10661,7 @@ function activate(context) {
       if (examDate === void 0) {
         return;
       }
-      const interviewDate = await vscode14.window.showInputBox({
+      const interviewDate = await vscode15.window.showInputBox({
         prompt: "Interview date (YYYY-MM-DD), or leave blank",
         value: current.interviewDate ?? "",
         ignoreFocusOut: true
@@ -10381,7 +10669,7 @@ function activate(context) {
       if (interviewDate === void 0) {
         return;
       }
-      const preferredLanguage = await vscode14.window.showInputBox({
+      const preferredLanguage = await vscode15.window.showInputBox({
         prompt: "Language you want to answer in, or leave blank",
         value: current.preferredLanguage ?? "",
         ignoreFocusOut: true
@@ -10389,7 +10677,7 @@ function activate(context) {
       if (preferredLanguage === void 0) {
         return;
       }
-      const strictness = await vscode14.window.showQuickPick(
+      const strictness = await vscode15.window.showQuickPick(
         [
           { label: "lenient", description: "Multiple choice on every chunk" },
           { label: "standard", description: "Question type follows the preset and what you already know" },
@@ -10400,6 +10688,10 @@ function activate(context) {
       if (!strictness) {
         return;
       }
+      if (strictness.label !== "standard" && !hasFeature("strictness")) {
+        await offerUpgrade("Lenient and strict checks are part of DrawBridge Pro. Standard stays available.");
+        return;
+      }
       await saveProfile(context, {
         ...current,
         examDate: examDate.trim(),
@@ -10407,40 +10699,44 @@ function activate(context) {
         preferredLanguage: preferredLanguage.trim(),
         strictness: strictness.label
       });
-      vscode14.window.showInformationMessage("Comprehension Guard: profile saved.");
+      vscode15.window.showInformationMessage("Comprehension Guard: profile saved.");
     })
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.indexCodebase", async () => {
+    vscode15.commands.registerCommand("comprehensionGuard.indexCodebase", async () => {
       const count = await indexWorkspace(context);
-      vscode14.window.showInformationMessage("Comprehension Guard: indexed " + count + " code chunks locally.");
+      vscode15.window.showInformationMessage("Comprehension Guard: indexed " + count + " code chunks locally.");
     })
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.deleteCodeIndex", () => {
+    vscode15.commands.registerCommand("comprehensionGuard.deleteCodeIndex", () => {
       deleteCodeIndex(context);
-      vscode14.window.showInformationMessage("Comprehension Guard: local code index deleted.");
+      vscode15.window.showInformationMessage("Comprehension Guard: local code index deleted.");
     })
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.showUnderstandingMap", () => {
+    vscode15.commands.registerCommand("comprehensionGuard.showUnderstandingMap", () => {
       showUnderstandingMapFor(context);
     })
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.buildPrepSet", async () => {
-      const kind = await vscode14.window.showQuickPick(["interview", "exam"], {
+    vscode15.commands.registerCommand("comprehensionGuard.buildPrepSet", async () => {
+      const kind = await vscode15.window.showQuickPick(["interview", "exam"], {
         placeHolder: "Which prep set?"
       });
       if (kind !== "interview" && kind !== "exam") {
+        return;
+      }
+      if (kind === "interview" && !hasFeature("interview")) {
+        await offerUpgrade("Interview prep is part of DrawBridge Pro.");
         return;
       }
       await buildPrepSet(context, kind);
     })
   );
   context.subscriptions.push(
-    vscode14.commands.registerCommand("comprehensionGuard.searchCodebase", async () => {
-      const query = await vscode14.window.showInputBox({ prompt: "Search your local code index", ignoreFocusOut: true });
+    vscode15.commands.registerCommand("comprehensionGuard.searchCodebase", async () => {
+      const query = await vscode15.window.showInputBox({ prompt: "Search your local code index", ignoreFocusOut: true });
       if (!query) {
         return;
       }
@@ -10459,7 +10755,7 @@ function activate(context) {
     })
   );
   context.subscriptions.push(
-    vscode14.workspace.onDidSaveTextDocument((document) => {
+    vscode15.workspace.onDidSaveTextDocument((document) => {
       if (document.uri.scheme !== "file") {
         return;
       }
@@ -10467,7 +10763,7 @@ function activate(context) {
     })
   );
   context.subscriptions.push(
-    vscode14.workspace.onDidChangeConfiguration((e) => {
+    vscode15.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("comprehensionGuard.enabled")) {
         updateStatusBar();
       }
@@ -10478,7 +10774,7 @@ function activate(context) {
   startInstalledDemo(context);
 }
 function demoMarker(context) {
-  const folder = vscode14.workspace.workspaceFolders?.[0];
+  const folder = vscode15.workspace.workspaceFolders?.[0];
   if (!folder) {
     return void 0;
   }
@@ -10488,7 +10784,7 @@ function demoMarker(context) {
 function startInstalledDemo(context) {
   const marker = demoMarker(context);
   if (process.env.CG_DEMO_SIGNIN === "1") {
-    void vscode14.commands.executeCommand("workbench.action.chat.openInSidebar");
+    void vscode15.commands.executeCommand("workbench.action.chat.openInSidebar");
     return;
   }
   if (process.env.CG_DEMO !== "1" && !marker) {
@@ -10499,7 +10795,7 @@ function startInstalledDemo(context) {
   }
   const walk = (0, import_node_module2.createRequire)(__filename)(path8.join(context.extensionPath, "demo", "extension-walkthrough.cjs"));
   void Promise.resolve(walk.run()).finally(() => {
-    void vscode14.commands.executeCommand("workbench.action.closeWindow");
+    void vscode15.commands.executeCommand("workbench.action.closeWindow");
   });
 }
 function updateStatusBar() {
