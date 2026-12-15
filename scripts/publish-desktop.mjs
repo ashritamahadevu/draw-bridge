@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 // installer. The installed app treats the latest release as the update feed.
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const repo = "ashritamahadevu/convergent-collector-app";
+const repo = "ashritamahadevu/draw-bridge";
 const desktopDir = path.join(root, "desktop", "app");
 const releasesPath = path.join(root, "website", "releases.json");
 

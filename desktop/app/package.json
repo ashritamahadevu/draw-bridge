@@ -22,7 +22,7 @@
     "publish": {
       "provider": "github",
       "owner": "ashritamahadevu",
-      "repo": "convergent-collector-app",
+      "repo": "draw-bridge",
       "releaseType": "release",
       "vPrefixedTagName": true
     },

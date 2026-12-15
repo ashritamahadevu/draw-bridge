@@ -128,7 +128,7 @@ test("dogfood report keeps the last five checks and an absolute path never lands
 
 test("gh arguments include the dogfood label until a missing-label error", () => {
   assert.deepEqual(ghIssueArgs({ title: "Dogfood: quiz stuck", label: true }), [
-    "issue", "create", "--repo", "ashritamahadevu/convergent-collector-app",
+    "issue", "create", "--repo", "ashritamahadevu/draw-bridge",
     "--title", "Dogfood: quiz stuck", "--body-file", "-", "--label", "dogfood",
   ]);
   assert.equal(ghIssueArgs({ title: "Dogfood: quiz stuck", label: false }).includes("--label"), false);
@@ -145,7 +145,7 @@ test("hook install writes the dogfood skill without changing hook config", () =>
   const nodePath = "/usr/local/bin/node";
   const script = "// notifier\n";
   const skill = fs.readFileSync(path.join("hook", "drawbridge-dogfood", "SKILL.md"), "utf8");
-  assert.match(skill, /ashritamahadevu\/convergent-collector-app/);
+  assert.match(skill, /ashritamahadevu\/draw-bridge/);
   assert.match(skill, /Do not put project source/);
   const cursor = () => ({
     kind: "ok" as const,

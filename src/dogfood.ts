@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { guardDirectory } from "./agentProtocol";
 
-export const DOGFOOD_REPO = "ashritamahadevu/convergent-collector-app";
+export const DOGFOOD_REPO = "ashritamahadevu/draw-bridge";
 export const DOGFOOD_LABEL = "dogfood";
 const MAX_EVENTS = 5;
 

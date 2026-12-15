@@ -7,7 +7,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ashritamahadevu/convergent-collector-app.git"
+    "url": "https://github.com/ashritamahadevu/draw-bridge.git"
   },
   "engines": {
     "vscode": "^1.85.0"

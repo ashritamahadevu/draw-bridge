@@ -11,7 +11,7 @@ When the user says a check was wrong, the editor stuck, a file was not reverted,
 2. Draft a GitHub issue from that file plus the one sentence the user gives you. The title starts with `Dogfood:`.
 3. Show the title and body. Run this only after the user agrees:
 
-   `gh issue create --repo ashritamahadevu/convergent-collector-app --label dogfood`
+   `gh issue create --repo ashritamahadevu/draw-bridge --label dogfood`
 
 4. Do not put project source, absolute paths, API keys, question text, or student answers in the issue. If the dogfood label is missing, create the issue without it and say so.
 5. Skip a single harsh-but-fair question. File a bug when code lands with no check, code is deleted that the user meant to keep, the editor or quiz is stuck, a quiz never appears, a grade is clearly wrong, or a hook does not fire.
