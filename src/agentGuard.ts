@@ -994,12 +994,24 @@ async function installAgentHooks(
       "Comprehension Guard: pause script is missing from the extension install. Agent pause was not installed.",
     );
   }
+  let skillSource: string | undefined;
+  try {
+    skillSource = await fs.promises.readFile(
+      path.join(context.extensionPath, "hook", "drawbridge-dogfood", "SKILL.md"),
+      "utf8",
+    );
+  } catch {
+    void vscode.window.showWarningMessage(
+      "Comprehension Guard: dogfood skill is missing from the extension install. It was not installed.",
+    );
+  }
   const nodePath = resolveNodeBinary();
   const plan = planHookInstall({
     homeDir: home,
     nodePath,
     scriptSource,
     pauseSource,
+    skillSource,
     claude: readConfig(path.join(home, ".claude", "settings.json")),
     codex: readConfig(path.join(home, ".codex", "hooks.json")),
     cursor: readConfig(path.join(home, ".cursor", "hooks.json")),
@@ -1023,6 +1035,9 @@ async function installAgentHooks(
   parts.push(
     "Start a new agent session so the hooks load. In Codex, run /hooks and trust the comprehension-guard hook.",
   );
+  if (skillSource) {
+    parts.push("The DrawBridge issue skill was installed for Claude, Cursor, and Codex.");
+  }
   if (nodePath === "node") {
     parts.push("Node was not found on PATH; the hook command uses `node` and will fail until it is installed.");
   }

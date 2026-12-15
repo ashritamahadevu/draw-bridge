@@ -458,12 +458,22 @@ export function prepareHeldEdit(
   return { ...edit, snippet };
 }
 
+export function dogfoodSkillPaths(homeDir: string): string[] {
+  return [
+    path.join(homeDir, ".claude", "skills", "drawbridge-dogfood", "SKILL.md"),
+    path.join(homeDir, ".cursor", "skills", "drawbridge-dogfood", "SKILL.md"),
+    path.join(homeDir, ".codex", "skills", "drawbridge-dogfood", "SKILL.md"),
+  ];
+}
+
 export function planHookInstall(opts: {
   homeDir: string;
   nodePath: string;
   scriptSource: string;
   /** When set, also install hook/pause.js beside the notifier. */
   pauseSource?: string;
+  /** When set, install the dogfood issue skill for Claude, Cursor, and Codex. */
+  skillSource?: string;
   claude: ConfigInput;
   codex: ConfigInput;
   cursor: ConfigInput;
@@ -494,6 +504,11 @@ export function planHookInstall(opts: {
     const pausePath = path.join(guardDirectory(opts.homeDir), "pause.js");
     pauseCommand = hookCommand(opts.nodePath, pausePath);
     writes.push({ path: pausePath, contents: opts.pauseSource });
+  }
+  if (typeof opts.skillSource === "string" && opts.skillSource.trim()) {
+    for (const skillPath of dogfoodSkillPaths(opts.homeDir)) {
+      writes.push({ path: skillPath, contents: opts.skillSource });
+    }
   }
 
   mergeProduct(

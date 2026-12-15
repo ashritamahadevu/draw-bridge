@@ -1,0 +1,22 @@
+name: Dogfood
+description: Found while using DrawBridge on a personal project
+title: "Dogfood: "
+labels: ["dogfood"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: One sentence. Leave out source code, absolute paths, and API keys.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Extension version, editor, OS, and the non-secret settings. Paste from the report if you have it.
+  - type: textarea
+    id: checks
+    attributes:
+      label: Recent checks
+      description: Source, outcome, language, workspace-relative path, and concept tags. Leave out question text and student answers.

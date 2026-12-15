@@ -18,6 +18,7 @@ import { signIn, signOut } from "./memory/sync";
 import { hasFeature } from "./license/entitlement";
 import { manageSubscription, offerUpgrade, refreshLicense, signInToSubscription } from "./license/session";
 import { getStats } from "./store";
+import { registerDogfoodReport } from "./dogfoodReport";
 import { registerDashboardSync } from "./dashboard/service";
 import {
   getProvider,
@@ -62,6 +63,7 @@ export function activate(context: vscode.ExtensionContext): void {
   registerPasteGuard(context);
   registerAgentGuard(context);
   registerEditGuard(context);
+  registerDogfoodReport(context);
   warmParsers();
   void resumeWalkthrough(context);
   void offerLoginRecall(context);

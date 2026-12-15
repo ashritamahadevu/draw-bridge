@@ -1,3 +1,4 @@
+import * as os from "node:os";
 import * as vscode from "vscode";
 import { aggregate, gradeMcq, gradeOrdering, runPreChecks } from "./decision";
 import { generateQuestion, getJudgeConfigId, judge, providerNeedsApiKey } from "./llm";
@@ -22,8 +23,42 @@ import { canRunDebugLocally, runDebugCases } from "./debugRun";
 import type { DocumentLock } from "./documentLock";
 import { createQuizPanel, type QuizAction, type QuizView } from "./quizPanel";
 import { newDashboardCheckId } from "./dashboard/service";
+import { resolveGuardHome } from "./agentProtocol";
+import { dogfoodFilePath, readDogfoodSettings, recordDogfoodCheck, workspaceRelativePath } from "./dogfood";
 
 let missingApiKeyHintShown = false;
+
+function noteDogfood(
+  context: vscode.ExtensionContext | undefined,
+  event: { source?: string; outcome: string; language?: string; conceptTags?: string[]; filePath?: string },
+): void {
+  try {
+    const version = typeof context?.extension.packageJSON.version === "string"
+      ? context.extension.packageJSON.version
+      : "unknown";
+    const roots = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
+    recordDogfoodCheck(
+      dogfoodFilePath(resolveGuardHome(process.env.COMPREHENSION_GUARD_HOME, os.homedir())),
+      {
+        extensionVersion: version,
+        editor: vscode.env.appName,
+        editorVersion: vscode.version,
+        os: process.platform,
+        settings: readDogfoodSettings(vscode.workspace.getConfiguration("comprehensionGuard")),
+      },
+      {
+        timestamp: Date.now(),
+        source: event.source ?? "unknown",
+        outcome: event.outcome,
+        language: event.language ?? "",
+        conceptTags: event.conceptTags ?? [],
+        filePath: workspaceRelativePath(event.filePath, roots),
+      },
+    );
+  } catch {
+    // A dogfood log must not change the check result.
+  }
+}
 
 function noteDemoQuestion(question: GeneratedQuestion): void {
   if (process.env.CG_DEMO !== "1") return;
@@ -307,6 +342,13 @@ async function runComprehensionGateBody(
       dashboardCheckId = newDashboardCheckId();
       assessed = false; lastScoreOverride = undefined; lastCriterionResults = undefined;
     }
+    noteDogfood(context, {
+      source: draft.source,
+      outcome,
+      language: draft.language,
+      conceptTags: draft.conceptTags,
+      filePath: draft.filePath,
+    });
   };
 
   if (question.kind === "debug" && !debug) {
@@ -698,6 +740,13 @@ export async function runSession(
         topic: input.topic,
       };
       await addAttempt(context, record);
+      noteDogfood(context, {
+        source: record.source,
+        outcome,
+        language: record.language,
+        conceptTags: record.conceptTags,
+        filePath: record.filePath,
+      });
       await logReview(context, {
         eventId: checkId,
         concepts: record.conceptTags,
@@ -807,6 +856,13 @@ export async function runSession(
       misconceptions: misconception ? [misconception] : [],
     };
     await addAttempt(context, record);
+    noteDogfood(context, {
+      source: record.source,
+      outcome: record.outcome ?? (ungraded ? "ungraded" : passed ? "pass" : "fail"),
+      language: record.language,
+      conceptTags: record.conceptTags,
+      filePath: record.filePath,
+    });
     const masteryAfter = ungraded ? undefined : await rememberCheck(context, record);
     const answer = question.kind === "multiple-choice" ? question.options?.[action.selectedIndex ?? -1] ?? ""
       : question.kind === "ordering" ? (action.order ?? []).map(i => question.items?.[i] ?? String(i)).join(" → ")
@@ -1043,6 +1099,13 @@ async function fallbackGate(
       studentAnswer: answer,
       feedback,
       askedForExplanation: outcome === "explained",
+    });
+    noteDogfood(context, {
+      source: meta?.source,
+      outcome,
+      language,
+      conceptTags: [],
+      filePath: meta?.filePath,
     });
   };
   view.showQuestion({

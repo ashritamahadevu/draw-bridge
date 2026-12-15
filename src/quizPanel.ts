@@ -533,6 +533,15 @@ function getWebviewHtml(
     .dispute-btn-result:hover  { background: rgba(116,171,123,0.16); border-color: #74ab7b; }
     .dispute-btn-result:active { transform: scale(0.95); }
 
+    .report-problem-btn {
+      display: inline-flex; align-items: center;
+      margin-top: 8px; padding: 4px 8px;
+      font-family: var(--vscode-font-family); font-size: 12px;
+      color: var(--vscode-descriptionForeground);
+      background: transparent; border: none; cursor: pointer;
+      text-decoration: underline;
+    }
+
     /* Brand logo above question */
     .brand-logo-img {
       display: block;
@@ -934,6 +943,7 @@ function getWebviewHtml(
         Submit!
       </button>
       <p class="validation-msg" id="validation-msg" aria-live="polite"></p>
+      <button type="button" class="report-problem-btn">Report a problem</button>
     </div>
 
   </div>
@@ -955,6 +965,7 @@ function getWebviewHtml(
       <button type="button" class="result-lower-arrow hidden" id="result-continue-btn">
         <img src="${uris.arrowDown}" width="55" height="27" alt="" aria-hidden="true">
       </button>
+      <button type="button" class="report-problem-btn">Report a problem</button>
     </div>
   </div>
 
@@ -973,6 +984,7 @@ function getWebviewHtml(
       </button>
       <button type="button" class="result-next-q-btn hidden" id="result-next-q-btn">Next Question</button>
       <button type="button" class="dispute-btn-result hidden" id="dispute-btn">My answer was right</button>
+      <button type="button" class="report-problem-btn">Report a problem</button>
     </div>
   </div>
 
@@ -1366,6 +1378,13 @@ function getWebviewHtml(
     vscode.postMessage({ type: "dispute", answer: lastAnswer });
   });
 
+  var reportButtons = document.querySelectorAll(".report-problem-btn");
+  for (var r = 0; r < reportButtons.length; r++) {
+    reportButtons[r].addEventListener("click", function () {
+      vscode.postMessage({ type: "report" });
+    });
+  }
+
   expNextBtn.addEventListener("click", function () {
     vscode.postMessage({ type: "next_question" });
   });
@@ -1550,6 +1569,10 @@ export function createQuizPanel(
     if (msg.type === "next_question") { resolvePending({ type: "next_question" }); return; }
     if (msg.type === "dispute") {
       resolvePending({ type: "dispute", answer: typeof msg.answer === "string" ? msg.answer : "" });
+      return;
+    }
+    if (msg.type === "report") {
+      void vscode.commands.executeCommand("comprehensionGuard.reportProblem");
       return;
     }
     if (msg.type !== "submit" || grading) return;
