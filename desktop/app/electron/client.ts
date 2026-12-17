@@ -213,7 +213,7 @@ export class DashboardClient {
     return this.request("/v1/interviews/" + id, (v): v is { interview: InterviewView } => isInterviewView(v, id));
   }
 
-  startInterview(body: { projectId: string; company: string; role: string; focus: string; minutes: 10 | 20 | 30 }): Promise<Result<{ interview: InterviewView }>> {
+  startInterview(body: { projectId: string; company: string; role: string; focus: string; minutes: 10 | 20 | 30; kind?: "grill" | "design" | "behavioral" }): Promise<Result<{ interview: InterviewView }>> {
     return this.request("/v1/interviews", (v): v is { interview: InterviewView } => isInterviewView(v), body, 120000);
   }
 

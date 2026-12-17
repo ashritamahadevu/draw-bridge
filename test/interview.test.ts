@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { generateKeyPairSync } from "node:crypto";
 import { startDashboardBackend } from "../desktop/backend/server";
 import { signEntitlement } from "../src/license/jwt";
-import { gradeFromMap, needsFollowUp } from "../desktop/backend/interview";
+import { gradeFromMap, missingProbe, needsFollowUp } from "../desktop/backend/interview";
 import { embed } from "../src/memory/vectors";
 import { searchChunks, searchProject, sharedRagPath, writeSharedRag, readSharedRag, type StoredChunk } from "../src/memory/codeIndex";
 import type { DashboardEvent, FileEvent, MasteryEvent, RecallEvent, ReviewEvent } from "../src/dashboard/protocol";
@@ -102,13 +102,16 @@ async function seed(request: (route: string, body?: unknown) => Promise<Response
   for (const event of events) assert.equal((await request("/v1/events", event)).status, 200);
 }
 
-const spoken = "I look at the recorded file because the function checks the empty list instead of throwing, and I would rather validate the input than crash when the project grows to ten thousand users.";
+const spoken = "I look at src/util/math.ts because the function checks the empty list instead of throwing, and I would rather validate the input than crash when the project grows to ten thousand users.";
 
 test("follow-ups stop once an answer is specific enough", () => {
   assert.equal(needsFollowUp("too short", 0, 2), true);
   assert.equal(needsFollowUp("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen", 0, 2), true);
   assert.equal(needsFollowUp(spoken, 0, 2), false);
   assert.equal(needsFollowUp("short", 2, 2), false);
+  assert.equal(missingProbe("We built the app together.", ["src/util/math.ts"], "grill"), "ownership");
+  assert.equal(missingProbe(spoken, ["src/util/math.ts"], "grill"), null);
+  assert.equal(missingProbe("I wrote src/util/math.ts and it passed the tests because I measured it.", ["src/util/math.ts"], "behavioral"), "alternative");
 });
 
 test("map grading rewards a named file and a tradeoff", () => {
@@ -252,9 +255,57 @@ test("a short answer stays on the same question, and an unknown focus still star
   const followed = await (await f.request("/v1/interviews/" + started.interview.id + "/answer", { answer: "It sorts numbers." })).json() as { interview: { pending: { followUp: boolean; topic: string; question: string } | null } };
   assert.equal(followed.interview.pending?.followUp, true);
   assert.equal(followed.interview.pending?.topic, "");
-  assert.match(followed.interview.pending?.question ?? "", /Name the file/);
+  assert.match(followed.interview.pending?.question ?? "", /personally change/);
   const empty = await (await f.request("/v1/code/search?projectId=" + projectId + "&q=average")).json() as { hits: unknown[] };
   assert.deepEqual(empty.hits, []);
+});
+
+test("a team-only answer is probed for ownership, and the miss is asked first next time", async (t) => {
+  const f = await fixture(t);
+  await seed(f.request);
+  const team = "We shipped the app as a team and it worked.";
+  const started = await (await f.request("/v1/interviews", { projectId, minutes: 10, company: "", role: "", focus: "", kind: "grill" })).json() as { interview: { id: string; pending: { followUp: boolean; question: string } | null; status: string } };
+  let current = started.interview;
+  const firstFollow = await (await f.request("/v1/interviews/" + current.id + "/answer", { answer: team })).json() as { interview: typeof current };
+  assert.equal(firstFollow.interview.pending?.followUp, true);
+  assert.match(firstFollow.interview.pending?.question ?? "", /personally change/);
+  current = firstFollow.interview;
+  for (let step = 0; step < 8 && current.pending; step++) {
+    current = (await (await f.request("/v1/interviews/" + current.id + "/answer", { answer: team })).json() as { interview: typeof current }).interview;
+  }
+  assert.equal(current.status, "complete");
+  const saved = JSON.parse(await fs.readFile(path.join(f.directory, "interview-misses.json"), "utf8")) as { probe: string; projectId: string }[];
+  assert.equal(saved[0].probe, "ownership");
+  assert.equal(saved[0].projectId, projectId);
+  const again = await (await f.request("/v1/interviews", { projectId, minutes: 10, company: "", role: "", focus: "" })).json() as { interview: { pending: { question: string } | null } };
+  assert.match(again.interview.pending?.question ?? "", /personally change/);
+  const brief = await (await f.request("/v1/interview/brief")).json() as { probes: string[]; missedProbe: { probe: string } | null };
+  assert.ok(brief.probes.includes("ownership"));
+  assert.equal(brief.missedProbe?.probe, "ownership");
+});
+
+test("design stays on recorded files and behavioral stays on one story", async (t) => {
+  const f = await fixture(t);
+  await seed(f.request);
+  const design = await (await f.request("/v1/interviews", { projectId, minutes: 20, company: "", role: "", focus: "", kind: "design" })).json() as { interview: { id: string; pending: { question: string; followUp: boolean } | null } };
+  const designQuestions: string[] = [];
+  let current = design.interview;
+  for (let step = 0; step < 6 && current.pending; step++) {
+    if (!current.pending.followUp) designQuestions.push(current.pending.question);
+    current = (await (await f.request("/v1/interviews/" + current.id + "/answer", { answer: spoken })).json() as { interview: typeof current }).interview;
+  }
+  assert.ok(designQuestions.some((question) => /breaks first/.test(question) && /src\/.+\.ts/.test(question)));
+  assert.ok(designQuestions.every((question) => !/kafka/i.test(question)));
+
+  const story = await (await f.request("/v1/interviews", { projectId, minutes: 20, company: "", role: "", focus: "", kind: "behavioral" })).json() as { interview: { id: string; pending: { question: string; followUp: boolean } | null } };
+  const storyQuestions: string[] = [];
+  current = story.interview;
+  for (let step = 0; step < 4 && current.pending; step++) {
+    if (!current.pending.followUp) storyQuestions.push(current.pending.question);
+    current = (await (await f.request("/v1/interviews/" + current.id + "/answer", { answer: spoken })).json() as { interview: typeof current }).interview;
+  }
+  assert.ok(storyQuestions.some((question) => /personally do|consider and reject|know that choice worked/.test(question)));
+  assert.ok(storyQuestions.every((question) => !question.includes("average()")));
 });
 
 test("a finished interview rejects another answer", async (t) => {

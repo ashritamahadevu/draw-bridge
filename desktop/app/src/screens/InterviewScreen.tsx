@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import BrandLogo from "../components/BrandLogo";
 import Toolbar from "../components/Toolbar";
-import type { InterviewView, LicenseStatus, ProjectSummary } from "../../electron/contract";
+import type { InterviewKind, InterviewView, LicenseStatus, ProjectSummary } from "../../electron/contract";
 import BillingPanel from "../components/BillingPanel";
 
 export default function InterviewScreen() {
@@ -10,6 +10,7 @@ export default function InterviewScreen() {
   const [company, setCompany] = useState("");
   const [role, setRole] = useState("");
   const [focus, setFocus] = useState("");
+  const [kind, setKind] = useState<InterviewKind>("grill");
   const [minutes, setMinutes] = useState<10 | 20 | 30>(20);
   const [interview, setInterview] = useState<InterviewView | null>(null);
   const [answer, setAnswer] = useState("");
@@ -31,7 +32,7 @@ export default function InterviewScreen() {
   async function start() {
     if (!window.drawbridge || !projectId) return;
     setBusy(true); setError("");
-    const result = await window.drawbridge.startInterview({ projectId, company, role, focus, minutes });
+    const result = await window.drawbridge.startInterview({ projectId, company, role, focus, minutes, kind });
     setBusy(false);
     if (!result.ok) { setError(result.error); return; }
     setInterview(result.data.interview);
@@ -82,6 +83,13 @@ export default function InterviewScreen() {
             <label><span>Role</span>
               <input aria-label="Role" maxLength={80} value={role} onChange={(event) => setRole(event.target.value)} placeholder="Internship, new grad, …" />
             </label>
+            <label><span>Practice</span>
+              <select aria-label="Practice" value={kind} onChange={(event) => setKind(event.target.value as InterviewKind)}>
+                <option value="grill">Resume grill</option>
+                <option value="design">Project design</option>
+                <option value="behavioral">One story</option>
+              </select>
+            </label>
             <label><span>Focus</span>
               <input aria-label="Focus" maxLength={240} value={focus} onChange={(event) => setFocus(event.target.value)} placeholder="A topic, concept, or part of the project" />
             </label>
@@ -98,6 +106,13 @@ export default function InterviewScreen() {
           </article>
         )}
         {interview && !pending && <p className="live-hint">This practice session is finished.{interview.modelNote ? " " + interview.modelNote : ""}</p>}
+        {interview && interview.checklist && interview.checklist.length > 0 && (
+          <ul className="interview-feedback">
+            {interview.checklist.map((item) => (
+              <li key={item.id}><strong>{item.met ? "Covered" : "Missed"}</strong> {item.id.replace("-", " ")}</li>
+            ))}
+          </ul>
+        )}
         {interview?.modelNote && pending && <p className="live-hint">{interview.modelNote}</p>}
         {interview && interview.stages.length > 0 && (
           <ul className="interview-feedback">

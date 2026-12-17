@@ -40,8 +40,11 @@ export type InterviewFeedback = {
   accuracy: string; depth: string; tradeoffs: string; clarity: string;
   summary: string; better: string; score: number;
 };
+export type InterviewKind = "grill" | "design" | "behavioral";
 export type InterviewView = {
   id: string; projectId: string; projectName: string; company: string; role: string; focus: string;
+  kind?: InterviewKind;
+  checklist?: { id: string; met: boolean }[];
   minutes: 10 | 20 | 30; concepts: string[]; startedAt: number; endsAt: number;
   status: "active" | "complete"; index: number; total: number; modelNote: string | null;
   pending: { title: string; question: string; followUp: boolean; topic: string; concept: string } | null;
@@ -70,7 +73,7 @@ export interface DashboardBridge {
   readInterviewPrep(projectId: string): Promise<Result<{ prep: InterviewPrep }>>;
   readInterviews(): Promise<Result<{ interviews: InterviewSummary[] }>>;
   readInterview(id: string): Promise<Result<{ interview: InterviewView }>>;
-  startInterview(body: { projectId: string; company: string; role: string; focus: string; minutes: 10 | 20 | 30 }): Promise<Result<{ interview: InterviewView }>>;
+  startInterview(body: { projectId: string; company: string; role: string; focus: string; minutes: 10 | 20 | 30; kind?: InterviewKind }): Promise<Result<{ interview: InterviewView }>>;
   answerInterview(id: string, answer: string): Promise<Result<{ interview: InterviewView }>>;
   readSettings(): Promise<Result<{ settings: SettingsEvent | null }>>;
   writeSettings(event: unknown): Promise<Result<{ eventId: string }>>;

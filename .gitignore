@@ -36,6 +36,10 @@ test-reports/*.json
 test-reports/interference-results/
 .claude/worktrees/
 
+# Local resume-metric experiments
+scripts/resume-metrics/
+docs/resume-metrics.md
+
 # Local dashboard data and pairing credentials
 .drawbridge/
 .license/

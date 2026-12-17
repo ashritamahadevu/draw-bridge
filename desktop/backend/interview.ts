@@ -12,11 +12,15 @@ export type InterviewFeedback = {
   accuracy: string; depth: string; tradeoffs: string; clarity: string;
   summary: string; better: string; score: number;
 };
+export type InterviewKind = "grill" | "design" | "behavioral";
+export type ProbeId = "ownership" | "file" | "alternative" | "limit" | "change" | "evidence";
 export type InterviewView = {
   id: string; projectId: string; projectName: string; company: string; role: string; focus: string;
+  kind: InterviewKind;
   minutes: 10 | 20 | 30; concepts: string[]; startedAt: number; endsAt: number;
   status: "active" | "complete"; index: number; total: number; modelNote: string | null;
   pending: { title: string; question: string; followUp: boolean; topic: string; concept: string } | null;
+  checklist: { id: ProbeId; met: boolean }[];
   stages: { title: string; concepts: string[]; topic: string; turns: { question: string; answer: string }[]; feedback: InterviewFeedback | null }[];
 };
 export type InterviewSummary = {
@@ -45,11 +49,12 @@ type Asked = { topic: string; concept: string };
 type TopicItem = { topic: string; concept: string; file: string; due: boolean; weak: boolean };
 type Session = {
   id: string; installationId: string; projectId: string; projectName: string;
-  company: string; role: string; focusText: string; minutes: 10 | 20 | 30; concepts: string[];
+  company: string; role: string; focusText: string; kind?: InterviewKind; minutes: 10 | 20 | 30; concepts: string[];
   startedAt: number; updatedAt: number; status: "active" | "complete";
   stageIndex: number; maxFollowUps: number; modelNote: string | null;
   asked: Asked[]; brief: Brief; stages: Stage[];
 };
+type ProbeMiss = { projectId: string; topic: string; probe: ProbeId; at: number };
 
 const PLAN: Record<10 | 20 | 30, { id: StageId; title: string; focus: "weak" | "general" }[]> = {
   10: [
@@ -75,10 +80,59 @@ const PLAN: Record<10 | 20 | 30, { id: StageId; title: string; focus: "weak" | "
   ],
 };
 
-const FOLLOW = [
-  "That would not satisfy an interviewer. Name the file or function and what it actually does.",
-  "What else did you consider, and why did you reject it?",
-];
+const PROBES: Record<InterviewKind, ProbeId[]> = {
+  grill: ["ownership", "file", "alternative", "limit", "change"],
+  design: ["file", "limit", "change"],
+  behavioral: ["ownership", "alternative", "evidence"],
+};
+
+export function interviewKind(value: unknown): InterviewKind {
+  return value === "design" || value === "behavioral" || value === "grill" ? value : "grill";
+}
+
+export function mentionedFiles(answer: string, files: string[]): string[] {
+  const hay = answer.toLowerCase();
+  return files.filter((file) => {
+    const base = file.split("/").pop()?.toLowerCase() ?? file.toLowerCase();
+    return hay.includes(file.toLowerCase()) || (base.length > 2 && hay.includes(base));
+  });
+}
+
+function probeMet(id: ProbeId, answer: string, files: string[]): boolean {
+  const text = answer.trim();
+  if (id === "ownership") {
+    if (/\b(I|I'm|I've|I'd|my)\b/.test(text)) return true;
+    return !/\bwe\b/i.test(text) && text.split(/\s+/).filter(Boolean).length >= 12;
+  }
+  if (id === "file") return files.length === 0 || mentionedFiles(text, files).length > 0;
+  if (id === "alternative") return /\b(instead|rather|alternative|could have|versus|vs\.?|rejected)\b/i.test(text);
+  if (id === "limit") return /\b(fail|fails|failure|break|breaks|limit|crash|empty|error|bug|grow|grows|scale)\b/i.test(text);
+  if (id === "change") return /\b(would change|i'd change|i would|improve|differently|refactor)\b/i.test(text);
+  return /\b(because|so that|test|tested|measured|knew|result|worked|passed|saw)\b/i.test(text);
+}
+
+export function probesFor(kind: InterviewKind): ProbeId[] {
+  return PROBES[kind];
+}
+
+export function missingProbe(answer: string, files: string[], kind: InterviewKind = "grill"): ProbeId | null {
+  return probesFor(kind).find((id) => !probeMet(id, answer, files)) ?? null;
+}
+
+export function answerChecklist(answer: string, files: string[], kind: InterviewKind): { id: ProbeId; met: boolean }[] {
+  return probesFor(kind).map((id) => ({ id, met: probeMet(id, answer, files) }));
+}
+
+export function probeQuestion(id: ProbeId, file: string, topic: string): string {
+  const where = file ? " in " + file : "";
+  const about = topic ? " around " + topic : "";
+  if (id === "ownership") return `What did you personally change${where}? Name the decision that was yours, not the team's.`;
+  if (id === "file") return `Which recorded file does that live in${about}? Name the path.`;
+  if (id === "alternative") return `What did you reject instead${about}, and why?`;
+  if (id === "limit") return file ? `What fails or breaks first in ${file}${about}? Stay with that file.` : "What fails or breaks first in this project?";
+  if (id === "change") return `What would you change now${where}, and which limit does that address?`;
+  return `How did you know that worked${about}? Use the evidence you actually had, not a guessed metric.`;
+}
 
 export function needsFollowUp(answer: string, asked: number, max: number): boolean {
   if (asked >= max) return false;
@@ -91,17 +145,29 @@ function clip(value: string, max: number): string {
   return value.length <= max ? value : value.slice(0, max);
 }
 
+function sessionKind(session: Session): InterviewKind {
+  return interviewKind(session.kind);
+}
+
+function sessionAnswers(session: Session): string {
+  return session.stages.flatMap((stage) => stage.turns.map((turn) => turn.answer ?? "")).filter(Boolean).join("\n");
+}
+
 function present(session: Session): InterviewView {
   const current = session.status === "active" ? session.stages[session.stageIndex] : undefined;
   const open = current?.turns.find((turn) => turn.answer === null);
+  const kind = sessionKind(session);
+  const files = session.brief?.files?.map((file) => file.path) ?? [];
   return {
     id: session.id, projectId: session.projectId, projectName: session.projectName,
     company: session.company || "", role: session.role, focus: session.focusText || "",
+    kind,
     minutes: session.minutes, concepts: session.concepts,
     startedAt: session.startedAt, endsAt: session.startedAt + session.minutes * 60000,
     status: session.status,
     index: session.status === "complete" ? PLAN[session.minutes].length : session.stageIndex + 1,
     total: PLAN[session.minutes].length, modelNote: session.modelNote,
+    checklist: answerChecklist(sessionAnswers(session), files, kind),
     pending: open ? {
       title: current!.title, question: open.question, followUp: current!.turns.length > 1,
       topic: current!.topic || "", concept: current!.concepts[0] || "",
@@ -215,7 +281,7 @@ function pickTopic(pool: TopicItem[], asked: Asked[], turn: number): TopicItem |
   return [...bag].sort((a, b) => Number(b.due) - Number(a.due) || Number(b.weak) - Number(a.weak))[0];
 }
 
-function questionFor(id: StageId, brief: Brief, pick: TopicItem | null): { question: string; lookFor: string; concepts: string[] } {
+function questionFor(id: StageId, brief: Brief, pick: TopicItem | null, kind: InterviewKind, namedFile: boolean): { question: string; lookFor: string; concepts: string[] } {
   const name = clip(brief.projectName, 80);
   const file = pick?.file ? brief.files.find((item) => item.path === pick.file) ?? weakestFile(brief) : weakestFile(brief);
   const concept = pick?.concept || brief.focus[0]?.concept || file?.concepts[0] || "the core design";
@@ -228,6 +294,24 @@ function questionFor(id: StageId, brief: Brief, pick: TopicItem | null): { quest
     question: `Tell me about ${name} in about 60 seconds. What does it do, who is it for, and what did you personally own?${aim}`,
     lookFor: `A short pitch tied to this project. Files DrawBridge has seen: ${brief.files.map((item) => item.path).join(", ") || "none recorded"}.`,
   };
+  if (kind === "behavioral") {
+    const story: Record<Exclude<StageId, "pitch">, string> = {
+      architecture: `In ${name}, what did you personally do? Separate your part from the team's.${aim}`,
+      "weak-spot": `What did you consider and reject in ${name}, and why?${aim}`,
+      tradeoff: `How did you know that choice worked in ${name}? Use the evidence you actually had.${aim}`,
+      "what-if": `What would you do differently in ${name} now? Stay with this same story.${aim}`,
+      reflection: `What was the hardest part of ${name} for you to own?${aim}`,
+    };
+    return { concepts: ["ownership"], question: story[id], lookFor: "One project story. The student's own action, a rejected option, and how they knew. No invented metric." };
+  }
+  const trace = {
+    concepts: file?.concepts.slice(0, 2) ?? [concept],
+    question: edge
+      ? `In ${name}, walk me through what happens between ${edge.fromPath} and ${edge.toPath}. Which file owns which decision?${aim}`
+      : `Walk me through one core action in ${name}, from the entry point to the data it writes.${aim}`,
+    lookFor: "Name the files in this project in order, what each one is responsible for, and what data crosses the boundary.",
+  };
+  if ((id === "tradeoff" || id === "what-if") && (!file || !namedFile)) return trace;
   if (id === "architecture") return {
     concepts: file?.concepts.slice(0, 2) ?? [concept],
     question: edge
@@ -267,9 +351,9 @@ function codeContext(dataDir: string, projectId: string, query: string): string 
   return hits.map((hit) => hit.path + ":" + hit.startLine + " " + hit.name + "\n" + hit.text).join("\n---\n");
 }
 
-function blankStage(spec: { id: StageId; title: string; focus: "weak" | "general" }, brief: Brief, pick: TopicItem | null): Stage {
-  const written = questionFor(spec.id, brief, pick);
-  return { ...spec, concepts: written.concepts, topic: pick?.topic ?? "", lookFor: written.lookFor, turns: [{ question: written.question, answer: null }], feedback: null };
+function blankStage(spec: { id: StageId; title: string; focus: "weak" | "general" }, brief: Brief, pick: TopicItem | null, kind: InterviewKind, namedFile: boolean): Stage {
+  const written = questionFor(spec.id, brief, pick, kind, namedFile);
+  return { ...spec, concepts: written.concepts, topic: kind === "behavioral" ? "" : (pick?.topic ?? ""), lookFor: written.lookFor, turns: [{ question: written.question, answer: null }], feedback: null };
 }
 
 function extractJson(text: string): unknown {
@@ -377,7 +461,7 @@ function turnPrompt(brief: Brief, stage: Stage, excerpts: string): string {
   const aim = [brief.company && "Company: " + brief.company, brief.role && "Role: " + brief.role, brief.focusText && "Focus: " + brief.focusText].filter(Boolean).join("\n");
   return `You are a skeptical interviewer${brief.interviewDate ? " for a loop on " + brief.interviewDate : ""}.
 Write ONE spoken question about this student's project. Ask about the named topic in the named file. Do not ask for a textbook definition of the concept.
-Use only the map and code excerpts. Do not invent files, functions, or algorithms that are not listed. If the excerpt is empty, ask them to walk the recorded file by name.
+Use only the map and code excerpts. Do not invent files, functions, teammates, metrics, or components that are not listed. If the excerpt is empty, ask them to walk the recorded file by name.
 Return JSON {"question":"...","lookFor":"what a strong answer about this code must cover"}
 Shape: ${stage.id} (${stage.title})
 Topic: ${stage.topic || "project pitch"}
@@ -439,11 +523,56 @@ async function writeQuestion(stage: Stage, brief: Brief, keyDir: string, setting
   return excerpts;
 }
 
-function nextStage(db: DashboardDatabase, brief: Brief, minutes: 10 | 20 | 30, index: number, asked: Asked[]): Stage | null {
+function nextStage(db: DashboardDatabase, brief: Brief, minutes: 10 | 20 | 30, index: number, asked: Asked[], kind: InterviewKind, namedFile: boolean): Stage | null {
   const spec = PLAN[minutes][index];
   if (!spec) return null;
-  const pick = spec.id === "pitch" ? null : pickTopic(topicPool(db, brief), asked, index);
-  return blankStage(spec, brief, pick);
+  const pick = spec.id === "pitch" || kind === "behavioral" ? null : pickTopic(topicPool(db, brief), asked, index);
+  return blankStage(spec, brief, pick, kind, namedFile);
+}
+
+function missPath(keyDir: string): string {
+  return path.join(keyDir, "interview-misses.json");
+}
+
+function readMisses(keyDir: string): ProbeMiss[] {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(missPath(keyDir), "utf8")) as ProbeMiss[];
+    return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item.projectId === "string" && typeof item.probe === "string") : [];
+  } catch { return []; }
+}
+
+function writeMisses(keyDir: string, misses: ProbeMiss[]): void {
+  fs.writeFileSync(missPath(keyDir), JSON.stringify(misses));
+}
+
+function rememberMiss(keyDir: string, projectId: string, topic: string, probe: ProbeId | null): void {
+  const rest = readMisses(keyDir).filter((item) => item.projectId !== projectId);
+  if (probe) rest.push({ projectId, topic, probe, at: Date.now() });
+  writeMisses(keyDir, rest);
+}
+
+function openMiss(keyDir: string, projectId: string): ProbeMiss | null {
+  return readMisses(keyDir).find((item) => item.projectId === projectId) ?? null;
+}
+
+function fileForTopic(brief: Brief, topic: string): string {
+  return brief.files.find((file) => file.topic === topic)?.path || brief.files[0]?.path || "";
+}
+
+function writePrepBrief(keyDir: string, session: Session): void {
+  const kind = sessionKind(session);
+  const files = session.brief.files.map((file) => file.path);
+  const missed = missingProbe(sessionAnswers(session), files, kind);
+  const stored = openMiss(keyDir, session.projectId);
+  const missedProbe = missed
+    ? { probe: missed, topic: session.stages.at(-1)?.topic || stored?.topic || "", projectId: session.projectId }
+    : stored && sessionAnswers(session).trim() === ""
+      ? { probe: stored.probe, topic: stored.topic, projectId: stored.projectId }
+      : null;
+  fs.writeFileSync(path.join(keyDir, "prep-brief.json"), JSON.stringify({
+    company: session.company, role: session.role, focus: session.focusText, projectId: session.projectId,
+    projectName: session.projectName, updatedAt: Date.now(), kind, probes: probesFor(kind), missedProbe,
+  }));
 }
 
 export function interviewPrep(db: DashboardDatabase, projectId: string): { status: number; body: unknown } {
@@ -470,30 +599,36 @@ function textField(value: unknown, max: number): string {
 }
 
 export async function interviewStart(db: DashboardDatabase, keyDir: string, body: unknown): Promise<{ status: number; body: unknown }> {
-  const input = body as { projectId?: unknown; concepts?: unknown; minutes?: unknown; role?: unknown; company?: unknown; focus?: unknown };
+  const input = body as { projectId?: unknown; concepts?: unknown; minutes?: unknown; role?: unknown; company?: unknown; focus?: unknown; kind?: unknown };
   const minutes = input?.minutes === 10 || input?.minutes === 30 ? input.minutes : input?.minutes === 20 ? 20 : null;
   const company = textField(input?.company, 80);
   const role = textField(input?.role, 80);
   const focusText = textField(input?.focus, 240);
+  const kind = interviewKind(input?.kind);
   const concepts = Array.isArray(input?.concepts) ? input.concepts.filter((item): item is string => typeof item === "string" && item.trim().length > 0 && item.length <= 80).slice(0, 8) : [];
   if (typeof input?.projectId !== "string" || !minutes) return { status: 400, body: { error: "Choose a project and a 10, 20, or 30 minute session." } };
   const brief = buildBrief(db, input.projectId, company, role, focusText, concepts);
   if (!brief) return { status: 404, body: { error: "That project has no saved checks yet." } };
-  const first = nextStage(db, brief, minutes, 0, []);
+  const first = nextStage(db, brief, minutes, 0, [], kind, false);
   if (!first) return { status: 500, body: { error: "Could not start the interview." } };
+  const waiting = openMiss(keyDir, input.projectId);
+  if (waiting) {
+    first.turns[0].question = probeQuestion(waiting.probe, fileForTopic(brief, waiting.topic), waiting.topic);
+    first.lookFor = "The probe missed last time: " + waiting.probe + ".";
+  }
   const settings = db.settings() as SettingsEvent | null;
-  await writeQuestion(first, brief, keyDir, settings, keyDir, input.projectId);
+  if (!waiting) await writeQuestion(first, brief, keyDir, settings, keyDir, input.projectId);
   const modelNote = settings?.provider ? null : "Questions came from your project map. Set the provider in Settings to use your model.";
   const now = Date.now();
   const session: Session = {
     id: randomUUID(), installationId: db.interviewOwner(), projectId: input.projectId, projectName: brief.projectName,
-    company, role, focusText, minutes,
+    company, role, focusText, kind, minutes,
     concepts: concepts.length ? concepts : [...new Set(first.concepts)].slice(0, 8),
     startedAt: now, updatedAt: now, status: "active", stageIndex: 0,
     maxFollowUps: minutes === 10 ? 1 : 2, modelNote, asked: [], brief, stages: [first],
   };
   save(db, session);
-  fs.writeFileSync(path.join(keyDir, "prep-brief.json"), JSON.stringify({ company, role, focus: focusText, projectId: input.projectId, projectName: brief.projectName, updatedAt: now }));
+  writePrepBrief(keyDir, session);
   return { status: 200, body: { interview: present(session) } };
 }
 
@@ -509,16 +644,23 @@ export async function interviewAnswer(db: DashboardDatabase, keyDir: string, id:
   open.answer = answer;
   const expired = Date.now() >= session.startedAt + session.minutes * 60000;
   const asked = stage.turns.filter((turn) => turn.answer !== null).length - 1;
-  if (!expired && needsFollowUp(answer, asked, session.maxFollowUps)) {
-    stage.turns.push({ question: FOLLOW[Math.min(asked, FOLLOW.length - 1)], answer: null });
+  const kind = sessionKind(session);
+  const files = session.brief.files.map((file) => file.path);
+  const covered = stage.turns.map((turn) => turn.answer ?? "").filter(Boolean).join("\n");
+  const probe = missingProbe(covered, files, kind);
+  if (!expired && asked < session.maxFollowUps && (needsFollowUp(answer, asked, session.maxFollowUps) || probe)) {
+    const file = fileForTopic(session.brief, stage.topic);
+    stage.turns.push({ question: probeQuestion(probe ?? "ownership", file, stage.topic), answer: null });
     save(db, session);
+    writePrepBrief(keyDir, session);
     return { status: 200, body: { interview: present(session) } };
   }
   const excerpts = codeContext(keyDir, session.projectId, [stage.topic, stage.concepts.join(" "), stage.lookFor].join(" "));
   stage.feedback = await gradeStage(session, stage, keyDir, db.settings() as SettingsEvent | null, excerpts);
   if (!session.asked) session.asked = [];
   if (stage.topic) session.asked.push({ topic: stage.topic, concept: stage.concepts[0] || "" });
-  const following = !expired ? nextStage(db, session.brief, session.minutes, session.stageIndex + 1, session.asked) : null;
+  const namedFile = mentionedFiles(sessionAnswers(session), files).length > 0;
+  const following = !expired ? nextStage(db, session.brief, session.minutes, session.stageIndex + 1, session.asked, kind, namedFile) : null;
   if (following) {
     await writeQuestion(following, session.brief, keyDir, db.settings() as SettingsEvent | null, keyDir, session.projectId);
     session.stages.push(following);
@@ -526,7 +668,10 @@ export async function interviewAnswer(db: DashboardDatabase, keyDir: string, id:
   } else {
     session.status = "complete";
     session.stageIndex = session.stages.length;
+    const miss = missingProbe(sessionAnswers(session), files, kind);
+    rememberMiss(keyDir, session.projectId, session.stages.map((item) => item.topic).filter(Boolean).at(-1) || "", miss);
   }
   save(db, session);
+  writePrepBrief(keyDir, session);
   return { status: 200, body: { interview: present(session) } };
 }

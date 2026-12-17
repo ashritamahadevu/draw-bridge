@@ -299,6 +299,9 @@
     "start:dashboard": "node scripts/check-dashboard-runtime.cjs && npm run build:dashboard && node scripts/start-dashboard.cjs",
     "mcp": "node scripts/drawbridge-mcp.mjs",
     "test:dashboard": "node scripts/test-dashboard.cjs",
+    "metrics:bkt": "node --experimental-strip-types scripts/resume-metrics/bkt-judge-discount.mjs",
+    "metrics:hook": "node scripts/resume-metrics/hook-overhead.mjs",
+    "metrics:outbox": "node --experimental-strip-types scripts/resume-metrics/outbox-crash.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.dashboard.json"
   },
   "devDependencies": {
