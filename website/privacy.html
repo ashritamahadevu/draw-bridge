@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#090909">
+    <meta name="description" content="Waitlist privacy | DrawBridge for VS Code.">
+    <title>Waitlist privacy · DrawBridge</title>
+    <meta property="og:title" content="Waitlist privacy · DrawBridge">
+    <meta property="og:description" content="Waitlist privacy | DrawBridge for VS Code.">
+    <meta property="og:image" content="/assets/og.png">
+    <meta property="og:type" content="website">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="assets/peek.webp" type="image/webp">
+    <link rel="preload" href="assets/Inter.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="assets/styles.css">
+    <script src="assets/interactions.js" defer>
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">
+      Skip to content
+    </a>
+    <div class="interior ">
+
+      <!-- Header -->
+      <header class="topbar">
+        <a class="brand" href="index.html" aria-label="DrawBridge home">
+          <span class="sprite  sprite-peek" aria-hidden="true">
+            <img src="assets/peek.webp" alt="" draggable="false">
+          </span>
+          <span>
+            DrawBridge
+          </span>
+        </a>
+        <nav aria-label="Main">
+          <a class="button nav-join" href="waitlist.html" >
+            Join the waitlist
+          </a>
+        </nav>
+      </header>
+      <main id="main" class="inside">
+        <div class="intro">
+          <h1>Waitlist privacy</h1>
+        </div>
+        <div class="articles">
+          <section>
+            <h2>What you share</h2>
+            <p>Joining saves your email address and signup time in the waitlist database. If you add your role or school, we save those too. We use this information to organize early access and contact you about DrawBridge.</p>
+          </section>
+          <section>
+            <h2>What stays in your browser</h2>
+            <p>Your animation preference stays on this device. Watching the demo does not add you to the waitlist.</p>
+          </section>
+          <section>
+            <h2>Leaving the waitlist</h2>
+            <p>Signing up does not set a cookie, and this page cannot remove an entry. To leave the waitlist, email us from the address you used and ask to be removed.</p>
+          </section>
+        </div>
+        <div class="actions">
+          <a class="button " href="index.html">
+            Back home
+          </a>
+        </div>
+      </main>
+    </div>
+
+    <!-- Footer navigation -->
+    <footer>
+      <div class="foot-inner">
+        <a class="foot-logo" href="index.html" aria-label="DrawBridge home">
+          <span class="sprite  sprite-wordmark" aria-hidden="true">
+            <img src="assets/wordmark.webp" alt="" draggable="false">
+          </span>
+        </a>
+        <nav aria-label="Site links">
+          <a href="product.html">
+            Product
+          </a>
+          <a href="index.html#how-it-works">
+            How it works
+          </a>
+          <a href="demo.html">
+            Watch demo
+          </a>
+          <a href="pricing.html">
+            Pricing
+          </a>
+          <a href="download.html">
+            Downloads
+          </a>
+          <a href="team.html">
+            Our team
+          </a>
+          <a href="waitlist.html">
+            Join the waitlist
+          </a>
+        </nav>
+        <div class="footnote">
+          <span>
+            © 2026 DrawBridge
+            <span class="dot">
+              ·
+            </span>
+            A Texas Convergent project
+          </span>
+          <a href="privacy.html">
+            Waitlist privacy
+          </a>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Demo video player -->
+    <dialog class="cinema" aria-labelledby="film-title">
+      <div class="filmbar">
+        <h2 id="film-title">DrawBridge in VS Code</h2>
+        <button type="button" class="close-film" autofocus aria-label="Close video">
+          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M4 16 16 4" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <template>
+        <video width="1920" height="1080" controls playsinline preload="none" aria-label="DrawBridge in VS Code" aria-describedby="video-description" poster="assets/demo-poster.webp" src="assets/demo.mp4">
+          <track kind="captions" label="English" srclang="en" src="assets/demo.vtt">
+          <a href="assets/demo.mp4">
+            Open demo video
+          </a>
+        </video>
+        <p class="sr" id="video-description">In this silent recording, Claude Code writes a TypeScript function in VS Code. DrawBridge highlights the change and asks what the function returns. When the developer selects the wrong answer, the goblin explains that the result includes each quantity times its price, plus tax, rounded to the nearest cent.</p>
+        <p class="video-error" role="alert" hidden>Video unavailable. <a href="assets/demo.mp4">Open the MP4</a></p>
+      </template>
+      <div class="projection">
+      </div>
+    </dialog>
+  </body>
+</html>

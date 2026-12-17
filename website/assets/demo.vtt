@@ -1,0 +1,27 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.800
+In VS Code, a developer asks Claude Code
+to write functions for an order total.
+
+00:00:05.800 --> 00:00:10.300
+Claude adds functions to calculate
+line totals, tax and the final price.
+
+00:00:10.300 --> 00:00:15.000
+DrawBridge highlights the new code
+and opens a comprehension check.
+
+00:00:15.000 --> 00:00:20.500
+The goblin asks what orderTotal returns.
+
+00:00:20.500 --> 00:00:24.000
+The developer picks the sum of the
+quantities, ignoring the prices.
+
+00:00:24.000 --> 00:00:27.300
+DrawBridge explains the total includes
+each quantity times its price, plus tax.
+
+00:00:27.300 --> 00:00:29.600
+The view returns to the editor.

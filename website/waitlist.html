@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#090909">
+    <meta name="description" content="Join the waitlist | DrawBridge for VS Code.">
+    <title>Join the waitlist · DrawBridge</title>
+    <meta property="og:title" content="Join the waitlist · DrawBridge">
+    <meta property="og:description" content="Join the waitlist | DrawBridge for VS Code.">
+    <meta property="og:image" content="/assets/og.png">
+    <meta property="og:type" content="website">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="assets/peek.webp" type="image/webp">
+    <link rel="preload" href="assets/Inter.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="assets/styles.css">
+    <script src="assets/interactions.js" defer>
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">
+      Skip to content
+    </a>
+    <div class="interior joining">
+
+      <!-- Header -->
+      <header class="topbar">
+        <a class="brand" href="index.html" aria-label="DrawBridge home">
+          <span class="sprite  sprite-peek" aria-hidden="true">
+            <img src="assets/peek.webp" alt="" draggable="false">
+          </span>
+          <span>
+            DrawBridge
+          </span>
+        </a>
+        <nav aria-label="Main">
+          <a class="button nav-join" href="#email" aria-current="page">
+            Join the waitlist
+          </a>
+        </nav>
+      </header>
+      <main id="main" class="inside">
+        <div class="join-page">
+          <div class="intro">
+            <span class="sprite featured sprite-peek" aria-hidden="true">
+              <img src="assets/peek.webp" alt="" draggable="false">
+            </span>
+            <h1>Join the waitlist</h1>
+            <p>Get a heads-up when DrawBridge is ready to install.</p>
+          </div>
+
+          <form class="signup full" method="post" data-join data-source="waitlist">
+            <div class="trap" aria-hidden="true">
+              <label>
+                Website
+                <input name="website" type="text" autocomplete="off" tabindex="-1">
+              </label>
+            </div>
+            <div class="form-line">
+              <label for="email" class="">
+                Email address
+              </label>
+              <div class="field">
+                <svg class="mail" aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none"><rect x="1.9" y="4" width="18.2" height="14" rx="3.4" stroke="currentColor" stroke-width="1.7"/><path d="m3 6 6.2 4.8c1.2.94 2.4.94 3.6 0L19 6" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+                <input id="email" name="email" type="email" placeholder="Enter your email" aria-describedby="form-status" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254" required>
+              </div>
+              <div class="fields">
+                <label>
+                  Role
+                  <small>(optional)</small>
+                  <span class="select">
+                    <select name="role">
+                      <option value="">Select role</option>
+                      <option value="student">Student</option>
+                      <option value="developer">Developer</option>
+                      <option value="educator">Educator</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </span>
+                </label>
+                <label>
+                  School
+                  <small>(optional)</small>
+                  <input name="school" autocomplete="organization" maxlength="120" placeholder="Your school">
+                </label>
+              </div>
+              <button type="submit" class="button action">
+                Join the waitlist
+              </button>
+            </div>
+            <p class="form-status" id="form-status" role="alert"></p>
+            <p class="permission">We’ll email you about early access. <a href="privacy.html">Waitlist privacy</a></p>
+          </form>
+        </div>
+      </main>
+    </div>
+
+    <!-- Footer navigation -->
+    <footer>
+      <div class="foot-inner">
+        <a class="foot-logo" href="index.html" aria-label="DrawBridge home">
+          <span class="sprite  sprite-wordmark" aria-hidden="true">
+            <img src="assets/wordmark.webp" alt="" draggable="false">
+          </span>
+        </a>
+        <nav aria-label="Site links">
+          <a href="product.html">
+            Product
+          </a>
+          <a href="index.html#how-it-works">
+            How it works
+          </a>
+          <a href="demo.html">
+            Watch demo
+          </a>
+          <a href="pricing.html">
+            Pricing
+          </a>
+          <a href="download.html">
+            Downloads
+          </a>
+          <a href="team.html">
+            Our team
+          </a>
+          <a href="waitlist.html">
+            Join the waitlist
+          </a>
+        </nav>
+        <div class="footnote">
+          <span>
+            © 2026 DrawBridge
+            <span class="dot">
+              ·
+            </span>
+            A Texas Convergent project
+          </span>
+          <a href="privacy.html">
+            Waitlist privacy
+          </a>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Demo video player -->
+    <dialog class="cinema" aria-labelledby="film-title">
+      <div class="filmbar">
+        <h2 id="film-title">DrawBridge in VS Code</h2>
+        <button type="button" class="close-film" autofocus aria-label="Close video">
+          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M4 16 16 4" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <template>
+        <video width="1920" height="1080" controls playsinline preload="none" aria-label="DrawBridge in VS Code" aria-describedby="video-description" poster="assets/demo-poster.webp" src="assets/demo.mp4">
+          <track kind="captions" label="English" srclang="en" src="assets/demo.vtt">
+          <a href="assets/demo.mp4">
+            Open demo video
+          </a>
+        </video>
+        <p class="sr" id="video-description">In this silent recording, Claude Code writes a TypeScript function in VS Code. DrawBridge highlights the change and asks what the function returns. When the developer selects the wrong answer, the goblin explains that the result includes each quantity times its price, plus tax, rounded to the nearest cent.</p>
+        <p class="video-error" role="alert" hidden>Video unavailable. <a href="assets/demo.mp4">Open the MP4</a></p>
+      </template>
+      <div class="projection">
+      </div>
+    </dialog>
+  </body>
+</html>

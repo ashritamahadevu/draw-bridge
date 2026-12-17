@@ -1,1113 +1,441 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>DrawBridge</title>
-<meta name="description" content="DrawBridge is a VS Code extension that holds AI-written code until you prove you understand it. Join the waitlist.">
-<meta property="og:title" content="DrawBridge: AI wrote it. Can you explain it?">
-<meta property="og:description" content="A VS Code extension that holds AI-written code until you understand it. Join the waitlist.">
-<meta property="og:image" content="/assets/og.png">
-<meta property="og:type" content="website">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#0b0d0b">
-<link rel="icon" type="image/png" href="/assets/favicon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Pixelify+Sans:wght@500;700&family=Space+Grotesk:wght@500;600;700&display=swap">
-<style>
-/* Layout: the DrawBridge dashboard turned into a page. Near-black ground, thin-bordered
-   charcoal panels, mint labels, pixel-block charts, castle-wall outlines between sections. */
-:root {
-  --ink: #0b0d0b;
-  --panel: #151815;
-  --panel-2: #1c201c;
-  --line: #2a302b;
-  --wall: #1e4a2a;
-  --leaf: #2e8b4a;
-  --green: #5fd38a;
-  --mint: #a9d8b1;
-  --text: #e4ede5;
-  --muted: #8d998e;
-  --bad: #e06a5f;
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#090909">
+    <meta name="description" content="DrawBridge asks quick questions about AI-generated code in VS Code before you commit. Sign up for early access.">
+    <title>Understand the code AI writes · DrawBridge</title>
+    <meta property="og:title" content="Understand the code AI writes · DrawBridge">
+    <meta property="og:description" content="DrawBridge asks quick questions about AI-generated code in VS Code before you commit. Sign up for early access.">
+    <meta property="og:image" content="/assets/og.png">
+    <meta property="og:type" content="website">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="assets/peek.webp" type="image/webp">
+    <link rel="preload" href="assets/Inter.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="assets/styles.css">
+    <script src="assets/interactions.js" defer>
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">
+      Skip to content
+    </a>
+    <main id="main">
 
-  --f-pixel: "Pixelify Sans", "Courier New", monospace;
-  --f-num: "Space Grotesk", "Inter", system-ui, sans-serif;
-  --f-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --f-code: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
-
-  --r: 12px;
-  --maxw: 1120px;
-  color-scheme: dark;
-}
-* { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 84px; }
-body {
-  margin: 0;
-  background: var(--ink);
-  color: var(--text);
-  font: 400 16px/1.6 var(--f-body);
-  -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
-}
-img { max-width: 100%; display: block; }
-a { color: var(--mint); }
-:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; border-radius: 6px; }
-.pixel { image-rendering: pixelated; }
-
-.wrap {
-  max-width: var(--maxw);
-  margin: 0 auto;
-  padding-left: max(20px, env(safe-area-inset-left, 0px));
-  padding-right: max(20px, env(safe-area-inset-right, 0px));
-}
-
-/* ---------- castle wall divider ---------- */
-.wall {
-  height: 22px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='22'%3E%3Cpath d='M0 20.5H12V6.5H26V20.5H38V6.5H52V20.5H64' fill='none' stroke='%231e4a2a' stroke-width='2'/%3E%3C/svg%3E") repeat-x left bottom;
-  opacity: .9;
-}
-
-/* ---------- nav ---------- */
-body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 30; background: var(--ink); }
-.nav {
-  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20;
-  background: color-mix(in srgb, var(--ink) 86%, transparent);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--line);
-}
-.nav .wrap { display: flex; align-items: center; gap: 28px; height: 68px; }
-.nav-logo img { height: 34px; width: auto; }
-.nav-links { display: flex; gap: 26px; margin-left: auto; }
-.nav-links a { color: var(--muted); text-decoration: none; font: 500 15px var(--f-num); }
-.nav-links a:hover { color: var(--text); }
-.btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  font: 600 15px var(--f-num); letter-spacing: .01em;
-  background: var(--green); color: #07240f; border: 0; border-radius: 999px;
-  padding: 11px 20px; cursor: pointer; text-decoration: none; white-space: nowrap;
-  box-shadow: inset 0 -3px 0 rgba(0,0,0,.22);
-  transition: transform .12s ease, background .12s ease;
-}
-.btn:hover { background: #74e09c; }
-.btn:active { transform: translateY(1px); }
-.btn.ghost { background: transparent; color: var(--mint); border: 1px solid var(--line); box-shadow: none; }
-.btn.ghost:hover { border-color: var(--leaf); background: var(--panel); }
-.btn[aria-disabled="true"] { opacity: .55; cursor: default; pointer-events: none; }
-
-/* ---------- shared type ---------- */
-.eyebrow {
-  font: 600 13px var(--f-num); letter-spacing: .12em; text-transform: uppercase; color: var(--green);
-  display: inline-flex; align-items: center; gap: 10px;
-}
-.eyebrow::before { content: ""; width: 8px; height: 8px; background: var(--green); box-shadow: 8px 0 0 var(--leaf); margin-right: 8px; }
-h1, h2 { font-family: var(--f-pixel); font-weight: 700; letter-spacing: .005em; text-wrap: balance; margin: 0; line-height: 1.05; }
-h1 { font-size: clamp(2.6rem, 6.2vw, 4.6rem); }
-h2 { font-size: clamp(2rem, 4.2vw, 3.1rem); }
-h3 { font: 600 1.2rem/1.3 var(--f-num); margin: 0; color: var(--text); }
-.lede { color: var(--muted); font-size: 1.125rem; max-width: 58ch; margin: 0; }
-.mint { color: var(--mint); }
-.green { color: var(--green); }
-
-section { padding-block: 96px; }
-.sec-head { display: grid; gap: 16px; margin-bottom: 48px; max-width: 720px; }
-
-/* ---------- panel (dashboard card) ---------- */
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
-.label { font: 600 12.5px var(--f-num); color: var(--mint); letter-spacing: .02em; }
-.tiny { font: 500 12px var(--f-num); color: var(--muted); }
-
-/* ---------- hero ---------- */
-.hero { padding-block: 72px 88px; position: relative; }
-.hero .wrap { display: grid; grid-template-columns: 1.05fr .95fr; gap: 56px; align-items: center; }
-.hero-copy { display: grid; gap: 24px; min-width: 0; }
-.hero h1 .q { color: var(--green); display: block; }
-.join-inline { display: flex; gap: 10px; max-width: 480px; flex-wrap: wrap; }
-.join-inline input { flex: 1 1 220px; min-width: 0; }
-input, select {
-  font: 500 15px var(--f-body); color: var(--text);
-  background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px;
-  padding: 12px 18px; outline: none; transition: border-color .12s;
-}
-select { border-radius: 10px; appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--mint) 50%), linear-gradient(135deg, var(--mint) 50%, transparent 50%); background-position: calc(100% - 20px) 52%, calc(100% - 15px) 52%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 40px; }
-input::placeholder { color: #66716a; }
-input:focus, select:focus { border-color: var(--green); }
-.hero-sub { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
-.hero-sub a { font: 500 15px var(--f-num); text-decoration: none; }
-.hero-sub a:hover { text-decoration: underline; }
-.form-msg { font: 500 14px var(--f-num); min-height: 1.4em; margin: 0; }
-.form-msg.ok { color: var(--green); }
-.form-msg.err { color: var(--bad); }
-
-/* hero visual: the gate */
-.gate-card { position: relative; padding: 0; overflow: hidden; min-width: 0; }
-.gate-top { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
-.dot { width: 10px; height: 10px; border-radius: 50%; background: #2f3631; }
-.tab { margin-left: 10px; font: 500 12.5px var(--f-code); color: var(--muted); }
-.tab b { color: var(--text); font-weight: 500; }
-.code {
-  font: 400 13.5px/1.75 var(--f-code); color: #c9d4ca; margin: 0; padding: 18px 18px 18px 0;
-  counter-reset: ln; overflow-x: auto; white-space: pre;
-}
-.code span.l { display: block; padding-left: 52px; position: relative; }
-.code span.l::before { counter-increment: ln; content: counter(ln); position: absolute; left: 0; width: 36px; text-align: right; color: #48524a; }
-.code span.l.ai { background: rgba(95,211,138,.07); box-shadow: inset 3px 0 0 var(--green); }
-.k { color: #8fc7ff; } .s { color: #e6c07b; } .c { color: #5d6b60; } .f { color: var(--mint); }
-.portcullis {
-  position: absolute; inset: 46px 0 0 0; pointer-events: none;
-  background:
-    repeating-linear-gradient(90deg, transparent 0 34px, rgba(30,74,42,.85) 34px 40px),
-    repeating-linear-gradient(180deg, transparent 0 40px, rgba(30,74,42,.75) 40px 46px);
-  transform: translateY(-100%);
-  animation: drop 1.1s cubic-bezier(.5,0,.3,1.25) .5s forwards;
-}
-@keyframes drop { to { transform: translateY(0); } }
-.held {
-  position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%);
-  width: min(88%, 360px); padding: 16px 18px; display: grid; gap: 10px;
-  background: rgba(11,13,11,.94); border: 1px solid var(--leaf); border-radius: 12px;
-  box-shadow: 0 18px 40px rgba(0,0,0,.5);
-}
-.held .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.held-title { font: 700 18px var(--f-pixel); color: var(--green); letter-spacing: .03em; }
-.pill { font: 600 11.5px var(--f-num); color: var(--mint); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
-.held .btn { padding: 9px 16px; font-size: 14px; justify-self: start; }
-.hero-gob { position: absolute; width: 112px; right: -6px; top: -58px; z-index: 3; padding: 0; border: 0; background: none; cursor: pointer; filter: drop-shadow(0 8px 14px rgba(0,0,0,.5)); -webkit-tap-highlight-color: transparent; }
-.hero-gob img { display: block; width: 100%; height: auto; }
-.hero-gob:focus-visible { outline: 2px solid var(--green); outline-offset: 4px; border-radius: 8px; }
-.hero-gob.hop { animation: gob-hop .5s steps(3) both; }
-.hero-gob.huff { animation: gob-huff .36s steps(2) both; }
-@keyframes gob-hop { 0% { transform: translateY(0); } 35% { transform: translateY(-22px); } 65% { transform: translateY(0); } 82% { transform: translateY(-6px); } 100% { transform: translateY(0); } }
-@keyframes gob-huff { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
-.gob-say {
-  position: absolute; right: 116px; top: -50px; z-index: 3; max-width: min(240px, calc(100% - 130px));
-  margin: 0; padding: 9px 12px; background: var(--ink); color: var(--green); border: 2px solid var(--green);
-  box-shadow: 4px 4px 0 var(--wall); font: 500 15px/1.25 var(--f-pixel); letter-spacing: .02em;
-  opacity: 0; transform: scale(.6); transform-origin: right center; pointer-events: none;
-}
-.gob-say::after { content: ""; position: absolute; right: -9px; top: 50%; width: 10px; height: 10px; margin-top: -5px; background: var(--green); clip-path: polygon(0 0, 100% 50%, 0 100%); }
-.gob-say.on { opacity: 1; transform: scale(1); transition: opacity .12s steps(2), transform .12s steps(2); }
-.gate-wrap { position: relative; padding-top: 40px; min-width: 0; }
-
-/* ---------- feature rows ---------- */
-.rows { display: grid; gap: 28px; }
-.row-feat { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: stretch; }
-.row-feat.flip .feat-copy { order: 2; }
-.feat-copy { display: grid; gap: 16px; align-content: start; padding: 8px 4px; min-width: 0; }
-.feat-copy p { margin: 0; color: var(--muted); }
-.cards { display: grid; gap: 12px; }
-.card { padding: 18px 20px; display: grid; gap: 6px; }
-.card p { margin: 0; color: var(--muted); font-size: 15px; }
-.card-k { font: 600 12px var(--f-num); color: var(--green); letter-spacing: .1em; text-transform: uppercase; }
-.mock { padding: 22px; display: grid; gap: 16px; align-content: start; min-width: 0; position: relative; }
-.mock-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-.example { font: 500 11px var(--f-num); color: var(--muted); border: 1px dashed var(--line); border-radius: 6px; padding: 2px 8px; }
-
-/* tracker feed */
-.feed { display: grid; gap: 8px; }
-.feed-item { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 12px 14px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; }
-.src { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; background: #0f1a12; border: 1px solid var(--wall); font: 700 13px var(--f-code); color: var(--green); }
-.feed-item b { font: 600 14px var(--f-num); display: block; }
-.feed-item .tiny { display: block; }
-.status { font: 600 11.5px var(--f-num); padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
-.status.held-s { color: #f0c36a; background: rgba(240,195,106,.1); }
-.status.pass { color: var(--green); background: rgba(95,211,138,.1); }
-.status.drop { color: var(--muted); background: rgba(141,153,142,.12); }
-
-/* question mock */
-.q-dots { display: flex; gap: 6px; }
-.q-dots i { width: 9px; height: 9px; border-radius: 50%; background: #2f3631; }
-.q-dots i.on { background: var(--green); }
-.presets { display: flex; gap: 8px; flex-wrap: wrap; }
-.preset { font: 600 13px var(--f-num); padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); }
-.preset.on { color: #07240f; background: var(--mint); border-color: var(--mint); }
-.qtypes { display: flex; flex-wrap: wrap; gap: 8px; }
-.qtypes span { font: 500 13px var(--f-num); color: var(--mint); padding: 6px 12px; border-radius: 999px; border: 1px solid var(--wall); background: #0f1a12; }
-
-/* dashboard mock */
-.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.tile { padding: 14px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 2px; min-width: 0; }
-.tile .big { font: 700 clamp(1.5rem, 3vw, 2.1rem)/1.1 var(--f-num); color: var(--mint); font-variant-numeric: tabular-nums; }
-.chart { padding: 14px 14px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; }
-.chart-top { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
-.chart-top .big { font: 700 1.6rem var(--f-num); color: var(--text); }
-canvas#pxchart { width: 100%; height: 170px; display: block; }
-.xlabels { display: flex; justify-content: space-between; font: 500 11px var(--f-num); color: var(--muted); padding: 4px 2px 0 30px; }
-.xlabels b { color: var(--text); }
-
-/* pricing strip */
-.plans { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 28px; }
-.plan { padding: 24px; display: grid; gap: 14px; align-content: start; }
-.plan .price { font: 700 2.2rem/1 var(--f-num); color: var(--text); font-variant-numeric: tabular-nums; }
-.plan .price small { font-size: .95rem; color: var(--muted); font-weight: 500; }
-.plan ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; color: var(--muted); font-size: 15px; }
-.plan li { display: flex; gap: 10px; }
-.plan li::before { content: ""; flex: none; width: 8px; height: 8px; margin-top: 8px; background: var(--green); }
-.plan.pro { border-color: var(--leaf); background: linear-gradient(180deg, #132116, var(--panel) 60%); }
-
-/* ---------- how it works ---------- */
-.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; counter-reset: st; }
-.step { padding: 22px 20px; display: grid; gap: 10px; align-content: start; position: relative; }
-.step .n { font: 700 1.9rem/1 var(--f-pixel); color: var(--leaf); }
-.step p { margin: 0; color: var(--muted); font-size: 15px; }
-.step img { width: 56px; position: absolute; right: 14px; top: 14px; }
-.bypass { margin-top: 18px; color: var(--muted); font-size: 15px; display: flex; gap: 10px; align-items: center; }
-.bypass b { color: var(--mint); font-weight: 600; font-family: var(--f-num); }
-
-/* ---------- demo ---------- */
-.demo-grid { display: grid; grid-template-columns: 340px 1fr; gap: 28px; align-items: start; }
-.phone { position: relative; border-radius: 30px; padding: 10px; background: #050605; border: 1px solid var(--line); box-shadow: 0 30px 60px rgba(0,0,0,.5); max-width: 340px; width: 100%; justify-self: center; }
-.phone video { width: 100%; aspect-ratio: 9 / 16; border-radius: 22px; display: block; background: #000; object-fit: cover; }
-.sound { position: absolute; right: 22px; bottom: 22px; font: 600 12.5px var(--f-num); color: var(--text); background: rgba(11,13,11,.78); border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; cursor: pointer; }
-.try { padding: 0; overflow: hidden; min-width: 0; }
-.try-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); background: var(--panel-2); flex-wrap: wrap; }
-.try-body { padding: 20px; display: grid; gap: 16px; }
-.try .code { padding: 14px 14px 14px 0; background: #0e110e; border: 1px solid var(--line); border-radius: 10px; }
-.try-q { display: grid; grid-template-columns: 64px 1fr; gap: 14px; align-items: center; }
-.try-q img { width: 64px; }
-.try-q p { margin: 0; font: 600 1.05rem/1.4 var(--f-num); }
-.try-q code { font: 500 .95em var(--f-code); color: var(--mint); }
-.opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.opt {
-  font: 500 14.5px var(--f-code); text-align: left; color: var(--text);
-  background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 13px 14px; cursor: pointer;
-  display: flex; gap: 10px; align-items: center; transition: border-color .12s, background .12s;
-}
-.opt:hover:not([disabled]) { border-color: var(--leaf); }
-.opt .key { font: 600 12px var(--f-num); color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; }
-.opt.right { border-color: var(--green); background: rgba(95,211,138,.1); }
-.opt.wrong { border-color: var(--bad); background: rgba(224,106,95,.08); }
-.opt[disabled] { cursor: default; }
-.verdict { display: grid; gap: 6px; padding: 14px 16px; border-radius: 10px; border: 1px solid var(--line); background: #0e110e; }
-.verdict b { font: 700 1.1rem var(--f-pixel); letter-spacing: .03em; }
-.verdict p { margin: 0; color: var(--muted); font-size: 15px; }
-.verdict .btn { justify-self: start; margin-top: 6px; padding: 8px 14px; font-size: 13.5px; }
-.bridge-bar { height: 8px; border-radius: 999px; background: #232823; overflow: hidden; }
-.bridge-bar i { display: block; height: 100%; width: 0; background: var(--green); transition: width .8s cubic-bezier(.3,.7,.2,1); }
-
-/* ---------- about ---------- */
-.about-grid { display: grid; grid-template-columns: 1.1fr .9fr; gap: 28px; align-items: start; }
-.about-copy { display: grid; gap: 18px; min-width: 0; }
-.about-copy p { margin: 0; color: var(--muted); max-width: 60ch; }
-.about-copy p strong { color: var(--text); font-weight: 600; }
-.quote { padding: 26px; display: grid; gap: 14px; }
-.quote blockquote { margin: 0; font: 500 1.3rem/1.45 var(--f-num); color: var(--text); text-wrap: pretty; }
-.quote blockquote::before { content: "\201C"; display: block; font: 700 3rem/0.6 var(--f-pixel); color: var(--green); margin-bottom: 6px; }
-.stat { display: flex; align-items: baseline; gap: 14px; padding: 18px 22px; }
-.stat .big { font: 700 2.6rem/1 var(--f-num); color: var(--mint); font-variant-numeric: tabular-nums; }
-.stat p { margin: 0; color: var(--muted); font-size: 15px; }
-.loop { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font: 500 14px var(--f-num); color: var(--mint); }
-.loop span { padding: 7px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
-.loop i { font-style: normal; color: var(--leaf); }
-.team { margin-top: 56px; display: grid; gap: 18px; }
-.team-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-.crew { padding: 20px; display: grid; gap: 10px; align-content: start; }
-.crew ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font: 500 15px var(--f-num); }
-.crew li span { color: var(--muted); font-weight: 400; font-size: 13.5px; }
-
-/* ---------- downloads ---------- */
-.download-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
-.download-card { padding: 28px; display: grid; gap: 14px; align-content: start; }
-.download-card .ver { font: 700 1.8rem/1 var(--f-num); color: var(--mint); margin: 0; }
-.download-card p { margin: 0; color: var(--muted); }
-.download-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.download-status { margin: 0; }
-
-/* ---------- waitlist ---------- */
-.cta { position: relative; overflow: hidden; padding: 56px clamp(20px, 5vw, 56px); display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: center; border-color: var(--leaf); background: radial-gradient(120% 140% at 0% 0%, #142a1a 0%, var(--panel) 55%); }
-.cta-copy { display: grid; gap: 16px; min-width: 0; }
-.cta-copy img { width: 120px; }
-.wl-form { display: grid; gap: 12px; min-width: 0; }
-.wl-form .field { display: grid; gap: 6px; }
-.wl-form label { font: 600 13px var(--f-num); color: var(--mint); }
-.wl-form input, .wl-form select { border-radius: 10px; width: 100%; }
-.wl-form .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.wl-form .btn { justify-self: start; margin-top: 4px; }
-.hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
-.done { display: grid; grid-template-columns: 84px 1fr; gap: 16px; align-items: center; padding: 18px; border: 1px solid var(--leaf); border-radius: 12px; background: #0f1a12; }
-.done img { width: 84px; }
-.done b { font: 700 1.4rem var(--f-pixel); color: var(--green); display: block; }
-.done p { margin: 4px 0 0; color: var(--muted); }
-
-/* ---------- footer ---------- */
-footer { padding-block: 48px 56px; border-top: 1px solid var(--line); margin-top: 40px; }
-footer .wrap { display: grid; grid-template-columns: 1.3fr 1fr; gap: 32px; }
-.foot-brand { display: grid; gap: 12px; align-content: start; }
-.foot-brand img { width: 170px; }
-.foot-brand p { margin: 0; color: var(--muted); font-size: 14px; max-width: 46ch; }
-.foot-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
-.foot-cols h4 { margin: 0 0 10px; font: 600 12.5px var(--f-num); letter-spacing: .1em; text-transform: uppercase; color: var(--mint); }
-.foot-cols a { display: block; color: var(--muted); text-decoration: none; font-size: 14.5px; padding: 3px 0; }
-.foot-cols a:hover { color: var(--text); }
-.legal { grid-column: 1 / -1; color: #5f6a61; font-size: 13px; border-top: 1px solid var(--line); padding-top: 20px; margin-top: 8px; }
-
-/* ---------- responsive ---------- */
-@media (max-width: 960px) {
-  .hero .wrap, .row-feat, .about-grid, .cta, .demo-grid, .download-grid { grid-template-columns: 1fr; }
-  .row-feat.flip .feat-copy { order: 0; }
-  .steps { grid-template-columns: 1fr 1fr; }
-  .gate-wrap { max-width: 560px; }
-}
-@media (max-width: 720px) {
-  .nav-links { display: none; }
-  .nav .btn { margin-left: auto; padding: 9px 16px; font-size: 14px; }
-  section { padding-block: 72px; }
-  .hero { padding-block: 40px 64px; }
-  .team-grid, .plans, .steps, .foot-cols, footer .wrap { grid-template-columns: 1fr; }
-  .opts, .wl-form .two { grid-template-columns: 1fr; }
-  .tiles { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-  .tile { padding: 10px; }
-  .tile .tiny { font-size: 10.5px; }
-  .tile .big { font-size: 1.35rem; white-space: nowrap; }
-  .hero-gob { width: 84px; top: -40px; }
-  .gob-say { right: 88px; top: -38px; font-size: 13.5px; max-width: min(220px, calc(100% - 100px)); }
-  .code { font-size: 12.5px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  .portcullis { animation: none; transform: none; }
-  .bridge-bar i { transition: none; }
-  .hero-gob.hop, .hero-gob.huff { animation: none; }
-}
-/* ---------- intro: the bridge lowers (plays once per visit) ---------- */
-#intro { display: none; position: fixed; inset: 0; z-index: 100; background: var(--ink); overflow: hidden; cursor: pointer; }
-html.intro #intro { display: block; }
-html.intro body { overflow: hidden; }
-#intro.out { transform: translateY(-100%); transition: transform .42s steps(8); }
-#intro canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.intro-skip { position: absolute; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); font: 500 12px var(--f-code); color: var(--muted); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer; }
-</style>
-<script>
-/* Decide before first paint whether the bridge intro plays: once per visit, never with reduced motion. */
-(function () {
-  try {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    if (sessionStorage.getItem('db-intro')) return;
-    sessionStorage.setItem('db-intro', '1');
-  } catch (e) { return; }
-  document.documentElement.classList.add('intro');
-})();
-</script>
-</head>
-<body>
-<div id="intro" aria-hidden="true"><canvas id="intro-cv"></canvas><button class="intro-skip" type="button" tabindex="-1">skip</button></div>
-
-<header class="nav">
-  <div class="wrap">
-    <a class="nav-logo" href="#top" aria-label="DrawBridge home"><img src="/assets/logo-sm.png" alt="DrawBridge" width="84" height="34"></a>
-    <nav class="nav-links" aria-label="Sections">
-      <a href="#product">Product</a>
-      <a href="#how">How it works</a>
-      <a href="#demo">Demo</a>
-      <a href="#about">About</a>
-      <a href="#download">Download</a>
-    </nav>
-    <a class="btn" href="#waitlist">Join waitlist</a>
-  </div>
-</header>
-
-<main id="top">
-
-<!-- HERO -->
-<section class="hero">
-  <div class="wrap">
-    <div class="hero-copy">
-      <span class="eyebrow">VS Code extension · coming soon</span>
-      <h1>AI wrote it. <span class="q">Can you explain it?</span></h1>
-      <p class="lede">DrawBridge holds AI-written code at the gate until you show you understand it. You answer a few short questions inside VS Code, and a dashboard tracks what you've actually learned.</p>
-      <form class="join-inline js-waitlist" data-source="hero" novalidate>
-        <label class="hp" for="hero-website">Leave this empty</label>
-        <input class="hp" id="hero-website" name="website" tabindex="-1" autocomplete="off">
-        <label for="hero-email" class="hp">Email</label>
-        <input id="hero-email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="you@school.edu" required>
-        <button class="btn" type="submit">Join the waitlist</button>
-      </form>
-      <p class="form-msg" aria-live="polite"></p>
-      <div class="hero-sub">
-        <a href="#how">See how it works →</a>
-        <span class="tiny">Free for students. No code leaves your laptop.</span>
-      </div>
-    </div>
-
-    <div class="gate-wrap">
-      <button class="hero-gob" id="hero-gob" type="button" aria-label="Poke the goblin"><img src="/assets/gob-stand.png" alt="" width="112" height="91"></button>
-      <p class="gob-say" id="gob-say" role="status" aria-live="polite"></p>
-      <div class="panel gate-card" aria-label="Example: code held by DrawBridge">
-        <div class="gate-top">
-          <i class="dot"></i><i class="dot"></i><i class="dot"></i>
-          <span class="tab"><b>cart.js</b> · agent edit from Claude Code</span>
+      <!-- Homepage and night sky -->
+      <div class="opening">
+        <div class="sky" aria-hidden="true">
+          <i class="star " style="left:6%;top:17%;--size:3px;--delay:0s">
+          </i>
+          <i class="star spark" style="left:22%;top:22%;--size:10px;--delay:-5.73s">
+          </i>
+          <i class="star " style="left:30%;top:13%;--size:3px;--delay:-3.460000000000001s">
+          </i>
+          <i class="star " style="left:4%;top:39%;--size:4px;--delay:-1.1900000000000013s">
+          </i>
+          <i class="star spark" style="left:9%;top:47%;--size:11px;--delay:-6.920000000000002s">
+          </i>
+          <i class="star " style="left:20%;top:56%;--size:4px;--delay:-4.650000000000002s">
+          </i>
+          <i class="star " style="left:3%;top:56%;--size:2px;--delay:-2.3800000000000026s">
+          </i>
+          <i class="star spark" style="left:28%;top:62%;--size:8px;--delay:-0.10999999999999943s">
+          </i>
+          <i class="star " style="left:17%;top:68%;--size:2px;--delay:-5.840000000000003s">
+          </i>
+          <i class="star " style="left:33%;top:69%;--size:4px;--delay:-3.5700000000000074s">
+          </i>
+          <i class="star " style="left:10%;top:29%;--size:2px;--delay:-1.3000000000000043s">
+          </i>
+          <i class="star spark" style="left:68%;top:15%;--size:9px;--delay:-7.030000000000001s">
+          </i>
+          <i class="star " style="left:76%;top:22%;--size:3px;--delay:-4.760000000000005s">
+          </i>
+          <i class="star " style="left:81%;top:17%;--size:4px;--delay:-2.490000000000009s">
+          </i>
+          <i class="star spark" style="left:93%;top:25%;--size:11px;--delay:-0.21999999999999886s">
+          </i>
+          <i class="star " style="left:97%;top:37%;--size:3px;--delay:-5.950000000000003s">
+          </i>
+          <i class="star " style="left:89%;top:45%;--size:4px;--delay:-3.680000000000007s">
+          </i>
+          <i class="star spark" style="left:77%;top:52%;--size:10px;--delay:-1.4100000000000108s">
+          </i>
+          <i class="star " style="left:82%;top:49%;--size:3px;--delay:-7.140000000000015s">
+          </i>
+          <i class="star " style="left:94%;top:57%;--size:5px;--delay:-4.8700000000000045s">
+          </i>
+          <i class="star " style="left:71%;top:62%;--size:4px;--delay:-2.6000000000000085s">
+          </i>
+          <i class="star spark" style="left:64%;top:69%;--size:7px;--delay:-0.3300000000000125s">
+          </i>
+          <i class="star " style="left:6%;top:69%;--size:3px;--delay:-6.060000000000002s">
+          </i>
+          <i class="star " style="left:18%;top:15%;--size:2px;--delay:-3.7900000000000205s">
+          </i>
+          <i class="star " style="left:25%;top:47%;--size:3px;--delay:-1.5200000000000102s">
+          </i>
+          <i class="star " style="left:81%;top:62%;--size:2px;--delay:-7.25s">
+          </i>
+          <i class="star spark" style="left:37%;top:76%;--size:6px;--delay:-4.980000000000018s">
+          </i>
+          <i class="star " style="left:57%;top:71%;--size:3px;--delay:-2.710000000000008s">
+          </i>
+          <i class="star " style="left:24%;top:71%;--size:3px;--delay:-0.4399999999999977s">
+          </i>
+          <i class="star " style="left:73%;top:42%;--size:3px;--delay:-6.170000000000016s">
+          </i>
+          <i class="star " style="left:67%;top:57%;--size:3px;--delay:-3.9000000000000057s">
+          </i>
+          <i class="star " style="left:96%;top:15%;--size:3px;--delay:-1.6300000000000239s">
+          </i>
+          <i class="star " style="left:34%;top:53%;--size:2px;--delay:-7.360000000000014s">
+          </i>
+          <i class="star " style="left:63%;top:9%;--size:3px;--delay:-5.090000000000003s">
+          </i>
+          <i class="star " style="left:40%;top:10%;--size:2px;--delay:-2.8200000000000216s">
+          </i>
+          <i class="star " style="left:3%;top:27%;--size:2px;--delay:-0.5500000000000114s">
+          </i>
+          <i class="star " style="left:23%;top:58%;--size:2px;--delay:-6.28000000000003s">
+          </i>
+          <i class="star " style="left:88%;top:58%;--size:2px;--delay:-4.010000000000019s">
+          </i>
+          <svg class="moon" width="56" viewBox="0 0 24 24" shape-rendering="crispEdges"><path fill="#74AB7B" d="M0 13h1v1h-1ZM1 13h1v1h-1ZM5 13h1v1h-1ZM0 14h1v1h-1ZM1 14h1v1h-1ZM6 14h1v1h-1ZM1 15h1v1h-1ZM1 16h1v1h-1ZM2 16h1v1h-1ZM2 17h1v1h-1ZM21 17h1v1h-1ZM2 18h1v1h-1ZM3 18h1v1h-1ZM9 18h1v1h-1ZM20 18h1v1h-1ZM21 18h1v1h-1ZM3 19h1v1h-1ZM4 19h1v1h-1ZM19 19h1v1h-1ZM20 19h1v1h-1ZM4 20h1v1h-1ZM5 20h1v1h-1ZM18 20h1v1h-1ZM19 20h1v1h-1ZM5 21h1v1h-1ZM6 21h1v1h-1ZM7 21h1v1h-1ZM16 21h1v1h-1ZM17 21h1v1h-1ZM18 21h1v1h-1ZM7 22h1v1h-1ZM8 22h1v1h-1ZM9 22h1v1h-1ZM10 22h1v1h-1ZM11 22h1v1h-1ZM12 22h1v1h-1ZM13 22h1v1h-1ZM14 22h1v1h-1ZM15 22h1v1h-1ZM16 22h1v1h-1ZM9 23h1v1h-1ZM10 23h1v1h-1ZM11 23h1v1h-1ZM12 23h1v1h-1ZM13 23h1v1h-1ZM14 23h1v1h-1Z"/><path fill="#BDDBC1" d="M7 1h1v1h-1ZM5 2h1v1h-1ZM6 2h1v1h-1ZM7 2h1v1h-1ZM4 3h1v1h-1ZM5 3h1v1h-1ZM6 3h1v1h-1ZM3 4h1v1h-1ZM4 4h1v1h-1ZM5 4h1v1h-1ZM6 4h1v1h-1ZM2 5h1v1h-1ZM3 5h1v1h-1ZM4 5h1v1h-1ZM5 5h1v1h-1ZM2 6h1v1h-1ZM3 6h1v1h-1ZM4 6h1v1h-1ZM5 6h1v1h-1ZM1 7h1v1h-1ZM2 7h1v1h-1ZM3 7h1v1h-1ZM4 7h1v1h-1ZM5 7h1v1h-1ZM1 8h1v1h-1ZM2 8h1v1h-1ZM3 8h1v1h-1ZM4 8h1v1h-1ZM5 8h1v1h-1ZM0 9h1v1h-1ZM1 9h1v1h-1ZM2 9h1v1h-1ZM3 9h1v1h-1ZM4 9h1v1h-1ZM5 9h1v1h-1ZM0 10h1v1h-1ZM1 10h1v1h-1ZM2 10h1v1h-1ZM3 10h1v1h-1ZM4 10h1v1h-1ZM5 10h1v1h-1ZM6 10h1v1h-1ZM0 11h1v1h-1ZM1 11h1v1h-1ZM2 11h1v1h-1ZM3 11h1v1h-1ZM4 11h1v1h-1ZM5 11h1v1h-1ZM6 11h1v1h-1ZM0 12h1v1h-1ZM1 12h1v1h-1ZM2 12h1v1h-1ZM3 12h1v1h-1ZM4 12h1v1h-1ZM5 12h1v1h-1ZM6 12h1v1h-1ZM7 12h1v1h-1ZM2 13h1v1h-1ZM3 13h1v1h-1ZM4 13h1v1h-1ZM6 13h1v1h-1ZM7 13h1v1h-1ZM2 14h1v1h-1ZM3 14h1v1h-1ZM4 14h1v1h-1ZM5 14h1v1h-1ZM7 14h1v1h-1ZM8 14h1v1h-1ZM2 15h1v1h-1ZM3 15h1v1h-1ZM4 15h1v1h-1ZM5 15h1v1h-1ZM6 15h1v1h-1ZM7 15h1v1h-1ZM8 15h1v1h-1ZM9 15h1v1h-1ZM3 16h1v1h-1ZM4 16h1v1h-1ZM5 16h1v1h-1ZM6 16h1v1h-1ZM7 16h1v1h-1ZM8 16h1v1h-1ZM9 16h1v1h-1ZM10 16h1v1h-1ZM3 17h1v1h-1ZM4 17h1v1h-1ZM5 17h1v1h-1ZM6 17h1v1h-1ZM7 17h1v1h-1ZM8 17h1v1h-1ZM9 17h1v1h-1ZM10 17h1v1h-1ZM11 17h1v1h-1ZM12 17h1v1h-1ZM4 18h1v1h-1ZM5 18h1v1h-1ZM6 18h1v1h-1ZM7 18h1v1h-1ZM8 18h1v1h-1ZM10 18h1v1h-1ZM11 18h1v1h-1ZM12 18h1v1h-1ZM13 18h1v1h-1ZM14 18h1v1h-1ZM15 18h1v1h-1ZM16 18h1v1h-1ZM17 18h1v1h-1ZM18 18h1v1h-1ZM19 18h1v1h-1ZM5 19h1v1h-1ZM6 19h1v1h-1ZM7 19h1v1h-1ZM8 19h1v1h-1ZM9 19h1v1h-1ZM10 19h1v1h-1ZM11 19h1v1h-1ZM12 19h1v1h-1ZM13 19h1v1h-1ZM14 19h1v1h-1ZM15 19h1v1h-1ZM16 19h1v1h-1ZM17 19h1v1h-1ZM18 19h1v1h-1ZM6 20h1v1h-1ZM7 20h1v1h-1ZM8 20h1v1h-1ZM9 20h1v1h-1ZM10 20h1v1h-1ZM11 20h1v1h-1ZM12 20h1v1h-1ZM13 20h1v1h-1ZM14 20h1v1h-1ZM15 20h1v1h-1ZM16 20h1v1h-1ZM17 20h1v1h-1ZM8 21h1v1h-1ZM9 21h1v1h-1ZM10 21h1v1h-1ZM11 21h1v1h-1ZM12 21h1v1h-1ZM13 21h1v1h-1ZM14 21h1v1h-1ZM15 21h1v1h-1Z"/></svg>
+          <svg shape-rendering="crispEdges" viewBox="0 0 97 32" class="cloud cloud-0"><path fill="#1b322d" d="M0 24h6v-4h8v-6h4v-4h9v2h5V7h5V3h5V0h13v3h4v4h4v7h5v-2h8v3h5v6h9v3h7v4H0z" transform="translate(0,-1)"/><path d="M0 24h6v-4h8v-6h4v-4h9v2h5V7h5V3h5V0h13v3h4v4h4v7h5v-2h8v3h5v6h9v3h7v4H0z" fill="#111e1c"/><path d="M7 26h17v2H7zM29 26h13v2H29z" fill="#13231f"/></svg>
+          <svg shape-rendering="crispEdges" viewBox="0 0 87 28" class="cloud cloud-1"><path fill="#1b322d" d="M0 21h6v-4h8v-4h5V8h5V4h9V0h12v3h5v5h5v6h6v-3h6v3h6v4h6v3h8v3H0z" transform="translate(0,-1)"/><path d="M0 21h6v-4h8v-4h5V8h5V4h9V0h12v3h5v5h5v6h6v-3h6v3h6v4h6v3h8v3H0z" fill="#111e1c"/><path d="M7 22h17v2H7zM29 22h13v2H29z" fill="#13231f"/></svg>
+          <svg shape-rendering="crispEdges" viewBox="0 0 67 23" class="cloud cloud-2"><path fill="#1b322d" d="M0 16h11v-4h4v-3h8V5h4V2h6V0h8v4h4v5h3v3h9v4h10v3H0z" transform="translate(0,-1)"/><path d="M0 16h11v-4h4v-3h8V5h4V2h6V0h8v4h4v5h3v3h9v4h10v3H0z" fill="#111e1c"/><path d="M7 17h17v2H7zM29 17h13v2H29z" fill="#13231f"/></svg>
+          <svg shape-rendering="crispEdges" viewBox="0 0 97 32" class="cloud cloud-3"><path fill="#1b322d" d="M0 24h6v-4h8v-6h4v-4h9v2h5V7h5V3h5V0h13v3h4v4h4v7h5v-2h8v3h5v6h9v3h7v4H0z" transform="translate(0,-1)"/><path d="M0 24h6v-4h8v-6h4v-4h9v2h5V7h5V3h5V0h13v3h4v4h4v7h5v-2h8v3h5v6h9v3h7v4H0z" fill="#111e1c"/><path d="M7 26h17v2H7zM29 26h13v2H29z" fill="#13231f"/></svg>
+          <svg shape-rendering="crispEdges" viewBox="0 0 87 28" class="cloud cloud-4"><path fill="#1b322d" d="M0 21h6v-4h8v-4h5V8h5V4h9V0h12v3h5v5h5v6h6v-3h6v3h6v4h6v3h8v3H0z" transform="translate(0,-1)"/><path d="M0 21h6v-4h8v-4h5V8h5V4h9V0h12v3h5v5h5v6h6v-3h6v3h6v4h6v3h8v3H0z" fill="#111e1c"/><path d="M7 22h17v2H7zM29 22h13v2H29z" fill="#13231f"/></svg>
         </div>
-<pre class="code"><span class="l"><span class="k">export function</span> <span class="f">applyDiscount</span>(cart, code) {</span><span class="l ai">  <span class="k">const</span> rules = <span class="f">loadRules</span>(code);</span><span class="l ai">  <span class="k">if</span> (!rules) <span class="k">return</span> cart.total;</span><span class="l ai">  <span class="k">let</span> total = <span class="s">0</span>;</span><span class="l ai">  <span class="k">for</span> (<span class="k">const</span> item <span class="k">of</span> cart.items) {</span><span class="l ai">    <span class="k">const</span> pct = rules[item.category] ?? <span class="s">0</span>;</span><span class="l ai">    total += item.price * item.qty * (<span class="s">1</span> - pct);</span><span class="l ai">  }</span><span class="l ai">  <span class="k">return</span> Math.<span class="f">round</span>(total * <span class="s">100</span>) / <span class="s">100</span>;</span><span class="l">}</span><span class="l"> </span><span class="l"> </span></pre>
-        <div class="portcullis" aria-hidden="true"></div>
-        <div class="held">
-          <div class="row"><span class="held-title">HELD BY DRAWBRIDGE</span><span class="pill">Quick · ~2 min</span></div>
-          <span class="tiny">+8 lines from Claude Code · 2 questions before this can be committed</span>
-          <a class="btn" href="#demo">Try a check</a>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
 
-<div class="wrap"><div class="wall" aria-hidden="true"></div></div>
+        <!-- Header -->
+        <header class="topbar">
+          <a class="brand" href="index.html" aria-label="DrawBridge home">
+            <span class="sprite  sprite-peek" aria-hidden="true">
+              <img src="assets/peek.webp" alt="" draggable="false">
+            </span>
+            <span>
+              DrawBridge
+            </span>
+          </a>
+          <nav aria-label="Main">
+            <a class="button nav-join" href="waitlist.html" >
+              Join the waitlist
+            </a>
+          </nav>
+        </header>
 
-<!-- PRODUCT -->
-<section id="product">
-  <div class="wrap">
-    <div class="sec-head">
-      <span class="eyebrow">Product</span>
-      <h2>Checks and balances for AI code.</h2>
-      <p class="lede">Keep using Claude, Copilot and Cursor. DrawBridge makes sure you can explain what they wrote before it ships.</p>
-    </div>
+        <!-- Headline and introduction -->
+        <div class="hero">
+          <div class="hero-content">
+            <h1>AI wrote it.<br><span class="next-line">Can you <span class="emphasis"><span class="sr">explain it?</span><svg class="pixel-type" style="width:5.166em" viewBox="0 0 92.25 17" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path d="M2 3h6v1h-6ZM1 4h8v1h-8ZM0 5h3v1h-3ZM7 5h3v1h-3ZM0 6h3v1h-3ZM7 6h3v1h-3ZM0 7h10v1h-10ZM0 8h10v1h-10ZM0 9h3v1h-3ZM0 10h3v1h-3ZM7 10h3v1h-3ZM1 11h8v1h-8ZM2 12h6v1h-6ZM11.25 3h3v1h-3ZM18.25 3h3v1h-3ZM11.25 4h4v1h-4ZM17.25 4h4v1h-4ZM12.25 5h8v1h-8ZM13.25 6h6v1h-6ZM14.25 7h4v1h-4ZM14.25 8h4v1h-4ZM13.25 9h6v1h-6ZM12.25 10h8v1h-8ZM11.25 11h4v1h-4ZM17.25 11h4v1h-4ZM11.25 12h3v1h-3ZM18.25 12h3v1h-3ZM22.5 3h3v1h-3ZM26.5 3h4v1h-4ZM22.5 4h9v1h-9ZM22.5 5h4v1h-4ZM29.5 5h3v1h-3ZM22.5 6h4v1h-4ZM29.5 6h3v1h-3ZM22.5 7h3v1h-3ZM29.5 7h3v1h-3ZM22.5 8h3v1h-3ZM29.5 8h3v1h-3ZM22.5 9h3v1h-3ZM29.5 9h3v1h-3ZM22.5 10h4v1h-4ZM29.5 10h3v1h-3ZM22.5 11h9v1h-9ZM22.5 12h3v1h-3ZM26.5 12h4v1h-4ZM22.5 13h3v1h-3ZM22.5 14h3v1h-3ZM22.5 15h3v1h-3ZM22.5 16h3v1h-3ZM33.75 0h3v1h-3ZM33.75 1h3v1h-3ZM33.75 2h3v1h-3ZM33.75 3h3v1h-3ZM33.75 4h3v1h-3ZM33.75 5h3v1h-3ZM33.75 6h3v1h-3ZM33.75 7h3v1h-3ZM33.75 8h3v1h-3ZM33.75 9h3v1h-3ZM33.75 10h3v1h-3ZM33.75 11h3v1h-3ZM33.75 12h3v1h-3ZM39 3h7v1h-7ZM39 4h8v1h-8ZM45 5h3v1h-3ZM40 6h8v1h-8ZM39 7h9v1h-9ZM38 8h3v1h-3ZM45 8h3v1h-3ZM38 9h3v1h-3ZM45 9h3v1h-3ZM38 10h3v1h-3ZM44 10h4v1h-4ZM39 11h9v1h-9ZM40 12h4v1h-4ZM45 12h3v1h-3ZM49.25 0h3v1h-3ZM49.25 1h3v1h-3ZM49.25 3h3v1h-3ZM49.25 4h3v1h-3ZM49.25 5h3v1h-3ZM49.25 6h3v1h-3ZM49.25 7h3v1h-3ZM49.25 8h3v1h-3ZM49.25 9h3v1h-3ZM49.25 10h3v1h-3ZM49.25 11h3v1h-3ZM49.25 12h3v1h-3ZM53.5 3h3v1h-3ZM57.5 3h4v1h-4ZM53.5 4h9v1h-9ZM53.5 5h4v1h-4ZM60.5 5h3v1h-3ZM53.5 6h4v1h-4ZM60.5 6h3v1h-3ZM53.5 7h3v1h-3ZM60.5 7h3v1h-3ZM53.5 8h3v1h-3ZM60.5 8h3v1h-3ZM53.5 9h3v1h-3ZM60.5 9h3v1h-3ZM53.5 10h3v1h-3ZM60.5 10h3v1h-3ZM53.5 11h3v1h-3ZM60.5 11h3v1h-3ZM53.5 12h3v1h-3ZM60.5 12h3v1h-3ZM68.75 0h3v1h-3ZM68.75 1h3v1h-3ZM68.75 3h3v1h-3ZM68.75 4h3v1h-3ZM68.75 5h3v1h-3ZM68.75 6h3v1h-3ZM68.75 7h3v1h-3ZM68.75 8h3v1h-3ZM68.75 9h3v1h-3ZM68.75 10h3v1h-3ZM68.75 11h3v1h-3ZM68.75 12h3v1h-3ZM75 1h3v1h-3ZM75 2h3v1h-3ZM75 3h3v1h-3ZM73 4h8v1h-8ZM73 5h8v1h-8ZM75 6h3v1h-3ZM75 7h3v1h-3ZM75 8h3v1h-3ZM75 9h3v1h-3ZM75 10h3v1h-3ZM76 11h5v1h-5ZM77 12h4v1h-4ZM84.25 0h6v1h-6ZM83.25 1h8v1h-8ZM82.25 2h3v1h-3ZM89.25 2h3v1h-3ZM82.25 3h3v1h-3ZM89.25 3h3v1h-3ZM88.25 4h4v1h-4ZM87.25 5h4v1h-4ZM86.25 6h4v1h-4ZM85.25 7h4v1h-4ZM85.25 8h3v1h-3ZM85.25 10h3v1h-3ZM85.25 11h3v1h-3ZM85.25 12h3v1h-3Z"/></svg></span></span></h1>
+            <p>DrawBridge turns AI-generated code into quick questions in VS Code, so you understand what you commit.</p>
 
-    <div class="rows">
-      <!-- row 1: trackers -->
-      <div class="row-feat">
-        <div class="feat-copy">
-          <h3>It notices AI code, wherever it came from.</h3>
-          <p>DrawBridge watches the three ways AI code gets into your project. When it lands, the code is held and the commit stays locked until you pass a short check.</p>
-          <div class="cards">
-            <div class="panel card"><span class="card-k">Copy-paste</span><p>Code pasted in from ChatGPT, Claude or a forum.</p></div>
-            <div class="panel card"><span class="card-k">Inline suggestions</span><p>The tab-complete blocks you accept without reading.</p></div>
-            <div class="panel card"><span class="card-k">Agent edits</span><p>Whole files from Claude Code, Cursor or Codex.</p></div>
+            <form class="signup quick" method="post" data-join data-source="hero">
+              <div class="trap" aria-hidden="true">
+                <label>
+                  Website
+                  <input name="website" type="text" autocomplete="off" tabindex="-1">
+                </label>
+              </div>
+              <div class="form-line">
+                <label for="email" class="sr">
+                  Email address
+                </label>
+                <div class="field">
+                  <svg class="mail" aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none"><rect x="1.9" y="4" width="18.2" height="14" rx="3.4" stroke="currentColor" stroke-width="1.7"/><path d="m3 6 6.2 4.8c1.2.94 2.4.94 3.6 0L19 6" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+                  <input id="email" name="email" type="email" placeholder="Enter your email" aria-describedby="form-status" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254" required>
+                </div>
+                <button type="submit" class="button action">
+                  Join the waitlist
+                </button>
+              </div>
+              <p class="form-status" id="form-status" role="alert"></p>
+            </form>
           </div>
         </div>
-        <div class="panel mock">
-          <div class="mock-head"><span class="label">Tracked this session</span><span class="example">Example</span></div>
-          <div class="feed">
-            <div class="feed-item"><span class="src">CC</span><div><b>cart.js · 8 lines</b><span class="tiny">Agent edit · Claude Code</span></div><span class="status held-s">Held</span></div>
-            <div class="feed-item"><span class="src">⌘V</span><div><b>utils/date.ts · 23 lines</b><span class="tiny">Pasted from chat</span></div><span class="status pass">Passed 3/3</span></div>
-            <div class="feed-item"><span class="src">⇥</span><div><b>api/users.py · 1 line</b><span class="tiny">Inline suggestion</span></div><span class="status pass">Passed 1/1</span></div>
-            <div class="feed-item"><span class="src">CC</span><div><b>auth/session.go · 61 lines</b><span class="tiny">Agent edit · Cursor</span></div><span class="status drop">Bridge dropped</span></div>
+
+        <!-- Drawbridge landscape and demo link -->
+        <div class="stage">
+          <picture class="scene-hills" aria-hidden="true">
+            <source media="(max-width: 640px)" srcset="assets/hills216.png">
+            <source media="(max-width: 1050px)" srcset="assets/hills360.png">
+            <img class="valley" fetchpriority="high" alt="" src="assets/hills540.png">
+          </picture>
+          <picture class="scene-bridge" aria-hidden="true">
+            <source media="(max-width: 640px)" srcset="assets/bridge216.png">
+            <source media="(max-width: 1050px)" srcset="assets/bridge360.png">
+            <img class="valley" fetchpriority="high" alt="" src="assets/bridge540.png">
+          </picture>
+          <div class="river" aria-hidden="true">
+            <i>
+            </i>
+            <i>
+            </i>
+            <i>
+            </i>
+            <i>
+            </i>
           </div>
+          <div class="glints" aria-hidden="true">
+            <i>
+            </i>
+            <i>
+            </i>
+            <i>
+            </i>
+            <i>
+            </i>
+            <i>
+            </i>
+            <i>
+            </i>
+            <i>
+            </i>
+            <i>
+            </i>
+          </div>
+          <a class="guide" href="demo.html" aria-label="Watch demo">
+            <span class="speech">
+              <svg viewBox="0 0 12 14" aria-hidden="true" width="12" height="14" fill="currentColor"><path d="M1 1h2v1h2v2h3v1h2v1h2v2h-2v1H8v1H5v2H3v1H1z"/></svg>
+              Watch demo
+            </span>
+            <span class="sprite guide-actor sprite-goblin" aria-hidden="true">
+              <img src="assets/goblin.webp" alt="" draggable="false">
+            </span>
+          </a>
+          <button hidden class="motion" type="button" aria-label="Pause animation" title="Pause animation" data-motion>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2h3.5v12H3zm6.5 0H13v12H9.5z"/></svg>
+            <svg viewBox="0 0 12 14" aria-hidden="true" width="12" height="14" fill="currentColor"><path d="M1 1h2v1h2v2h3v1h2v1h2v2h-2v1H8v1H5v2H3v1H1z"/></svg>
+          </button>
         </div>
       </div>
 
-      <!-- row 2: sized questions -->
-      <div class="row-feat flip">
-        <div class="feat-copy">
-          <h3>Questions sized to the change.</h3>
-          <p>A one-line fix gets one quick question. A new feature gets a short walkthrough. You pick how deep it goes, and every miss comes with an explanation so you learn the part you skipped.</p>
-          <div class="cards">
-            <div class="panel card"><span class="card-k">Five question types</span><p>Multiple choice, put the steps in order, predict the output, explain it in your own words, and change or fix the code.</p></div>
-            <div class="panel card"><span class="card-k">Private by design</span><p>Your code is scored on your laptop. Only summaries sync to your dashboard.</p></div>
-          </div>
-        </div>
-        <div class="panel mock">
-          <div class="mock-head"><span class="label">Difficulty</span><div class="q-dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div></div>
-          <div class="presets" role="list">
-            <span class="preset on" role="listitem">Quick · ~2 min</span>
-            <span class="preset" role="listitem">Standard · ~5 min</span>
-            <span class="preset" role="listitem">Deep</span>
-          </div>
-          <div class="label" style="margin-top:6px">Question 2 of 5 · Predict the output</div>
-<pre class="code" style="background:#0e110e;border:1px solid var(--line);border-radius:10px;padding:12px 12px 12px 0"><span class="l">nums = [<span class="s">4</span>, <span class="s">8</span>, <span class="s">15</span>]</span><span class="l">print(<span class="f">sum</span>(n // <span class="s">4</span> <span class="k">for</span> n <span class="k">in</span> nums))</span></pre>
-          <div class="qtypes"><span>5</span><span>6</span><span>6.75</span><span>Error</span></div>
-          <span class="tiny">Answer: 6. Integer division rounds each one down: 1 + 2 + 3.</span>
-        </div>
-      </div>
-
-      <!-- row 3: dashboard -->
-      <div class="row-feat">
-        <div class="feat-copy">
-          <h3>A dashboard of what you actually know.</h3>
-          <p>Every check feeds your dashboard: a weekly comprehension score, a goal to hit, a map of the files you've checked, and recall checks later so it sticks.</p>
-          <div class="cards">
-            <div class="panel card"><span class="card-k">Weekly goal</span><p>Set a target score and see the gap each week.</p></div>
-            <div class="panel card"><span class="card-k">Interview prep</span><p>Mock interview questions built from the projects you wrote. Premium.</p></div>
-          </div>
-        </div>
-        <div class="panel mock">
-          <div class="mock-head"><span class="label">Summary</span><span class="example">Example data</span></div>
-          <div class="tiles">
-            <div class="tile"><span class="tiny">First-try score</span><span class="big">47%</span></div>
-            <div class="tile"><span class="tiny">Weekly goal</span><span class="big">80%</span></div>
-            <div class="tile"><span class="tiny">Gap to goal</span><span class="big">33 pts</span></div>
-          </div>
-          <div class="chart">
-            <div class="chart-top"><span class="big">47%</span><span class="tiny">Comprehension score by week · goal 80%</span></div>
-            <canvas id="pxchart" aria-label="Pixel bar chart of weekly comprehension score rising from 22% to 47%, goal 80%"></canvas>
-            <div class="xlabels"><span>Oct 5</span><span>Oct 12</span><span>Oct 19</span><span>Oct 26</span><span>Nov 2</span><b>Nov 9</b></div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="plans">
-      <div class="panel plan">
-        <span class="card-k">Free</span>
-        <span class="price">$0</span>
-        <ul>
-          <li>Questions generated for your AI code</li>
-          <li>Progress tracking and the dashboard</li>
-          <li>Quick, Standard and Deep checks</li>
-        </ul>
-      </div>
-      <div class="panel plan pro">
-        <span class="card-k">Premium</span>
-        <span class="price">$4.99<small> / month</small></span>
-        <ul>
-          <li>Everything in Free</li>
-          <li>Strictness levels</li>
-          <li>Interview prep from your own projects</li>
-        </ul>
-      </div>
-    </div>
-  </div>
-</section>
-
-<div class="wrap"><div class="wall" aria-hidden="true"></div></div>
-
-<!-- HOW IT WORKS -->
-<section id="how">
-  <div class="wrap">
-    <div class="sec-head">
-      <span class="eyebrow">How it works</span>
-      <h2>Raise the gate. Prove it. Cross.</h2>
-    </div>
-    <div class="steps">
-      <div class="panel step"><span class="n">01</span><h3>AI writes code</h3><p>Paste it, tab it in, or let an agent build the feature. Work the way you already do.</p></div>
-      <div class="panel step"><span class="n">02</span><h3>The gate drops</h3><p>DrawBridge holds the new code and locks the commit. It sizes a check to how much changed.</p></div>
-      <div class="panel step"><span class="n">03</span><h3>Answer the goblin</h3><p>A few short questions about the code. Miss one and you get an explanation, not a lecture.</p></div>
-      <div class="panel step"><span class="n">04</span><h3>The bridge lowers</h3><p>Your code goes through and the result lands on your dashboard.</p></div>
-    </div>
-    <p class="bypass"><img class="pixel" src="/assets/gob-sleep.png" alt="" width="44" height="35"> In a rush? You can <b>drop the bridge</b> and skip the check. It's logged, so you can come back to it.</p>
-  </div>
-</section>
-
-<div class="wrap"><div class="wall" aria-hidden="true"></div></div>
-
-<!-- DEMO -->
-<section id="demo">
-  <div class="wrap">
-    <div class="sec-head">
-      <span class="eyebrow">Demo</span>
-      <h2>Try a check yourself.</h2>
-      <p class="lede">This is the kind of question DrawBridge asks after AI writes a function. Answer it to lower the bridge.</p>
-    </div>
-    <div class="demo-grid">
-      <div class="phone">
-        <video id="reel" src="/assets/demo-reel.mp4" poster="/assets/demo-poster.jpg" autoplay muted loop playsinline preload="metadata" aria-label="DrawBridge teaser reel"></video>
-        <button class="sound" id="sound" type="button" aria-pressed="false">Sound off</button>
-      </div>
-
-      <div class="panel try">
-        <div class="try-head">
-          <span class="label">dedupe.js · inline suggestion · 1 question</span>
-          <span class="pill">Predict the output</span>
-        </div>
-        <div class="try-body">
-<pre class="code"><span class="l ai"><span class="k">function</span> <span class="f">dedupe</span>(items) {</span><span class="l ai">  <span class="k">const</span> seen = <span class="k">new</span> Set();</span><span class="l ai">  <span class="k">return</span> items.<span class="f">filter</span>(x =&gt; {</span><span class="l ai">    <span class="k">if</span> (seen.<span class="f">has</span>(x)) <span class="k">return false</span>;</span><span class="l ai">    seen.<span class="f">add</span>(x);</span><span class="l ai">    <span class="k">return true</span>;</span><span class="l ai">  });</span><span class="l ai">}</span></pre>
-          <div class="try-q">
-            <img id="try-gob" src="/assets/gob-stand.png" alt="" width="64" height="52">
-            <p>What does <code>dedupe([3, 1, 3, 2, 1])</code> return?</p>
-          </div>
-          <div class="opts" role="group" aria-label="Answer choices">
-            <button class="opt" type="button" data-a="0"><span class="key">A</span>[1, 2, 3]</button>
-            <button class="opt" type="button" data-a="1"><span class="key">B</span>[3, 1, 2]</button>
-            <button class="opt" type="button" data-a="0"><span class="key">C</span>[3, 1, 3, 2, 1]</button>
-            <button class="opt" type="button" data-a="0"><span class="key">D</span>[2]</button>
-          </div>
-          <div class="bridge-bar" aria-hidden="true"><i id="bridge"></i></div>
-          <div class="verdict" id="verdict" hidden>
-            <b id="v-title"></b>
-            <p id="v-text"></p>
-            <button class="btn ghost" id="retry" type="button">Try again</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<div class="wrap"><div class="wall" aria-hidden="true"></div></div>
-
-<!-- ABOUT -->
-<section id="about">
-  <div class="wrap">
-    <div class="about-grid">
-      <div class="about-copy">
-        <span class="eyebrow">About</span>
-        <h2>Built by students who've hit Accept All.</h2>
-        <p>AI made writing code fast. It didn't make understanding it automatic. You accept a block you didn't read, it works, and you move on. Then something breaks, or an interviewer asks why your loop runs the way it does, and you can't say.</p>
-        <p>We watched it happen to friends. One was asked about his own project in a Google interview. Claude had written that part and he'd never read it. He couldn't explain it and didn't get the offer.</p>
-        <p><strong>DrawBridge keeps the speed and adds a checkpoint.</strong> You still use AI for everything you use it for now. You just can't ship code you can't explain.</p>
-        <div class="loop" aria-label="The AI crutch loop">
-          <span>AI writes it</span><i>→</i><span>accepted, not understood</span><i>→</i><span>can't debug it</span><i>→</i><span>lean on AI more</span><i>↺</i>
-        </div>
-      </div>
-      <div style="display:grid;gap:14px;min-width:0">
-        <figure class="panel quote" style="margin:0">
-          <blockquote>Students rely on AI as a crutch when coding, and over time they lose their problem-solving skills.</blockquote>
-          <figcaption class="tiny">Dr. Siddhartha Chatterjee, Professor, Computer Architecture, UT Austin</figcaption>
-        </figure>
-        <div class="panel stat"><span class="big">84%</span><p>of developers use or plan to use AI tools. <span class="tiny">Stack Overflow Developer Survey 2025</span></p></div>
-      </div>
-    </div>
-
-    <div class="team">
-      <h3>The team · Texas Convergent, UT Austin</h3>
-      <div class="team-grid">
-        <div class="panel crew"><span class="card-k">Product</span><ul><li>Omar Mohamed <span>· PM</span></li><li>Elizaveta Khudorozhkova</li></ul></div>
-        <div class="panel crew"><span class="card-k">Tech</span><ul><li>Ethan Jeng</li><li>Ashrita Mahadevu</li><li>Elizabeth Kuromiema</li><li>Sameer Agarwal</li><li>Angelyna Mackie</li></ul></div>
-        <div class="panel crew"><span class="card-k">Design</span><ul><li>Sumit Kalaimani</li><li>Sophia Sartor</li></ul></div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<div class="wrap"><div class="wall" aria-hidden="true"></div></div>
-
-<!-- DOWNLOAD -->
-<section id="download">
-  <div class="wrap">
-    <div class="sec-head">
-      <span class="eyebrow">Download</span>
-      <h2>Get the latest DrawBridge.</h2>
-      <p class="lede">The installed Windows app checks for updates on its own. The extension is a manual install.</p>
-    </div>
-    <div class="download-grid" id="download-grid">
-      <p class="download-status" id="download-status">Loading the latest versions.</p>
-    </div>
-  </div>
-</section>
-
-<!-- WAITLIST -->
-<section id="waitlist">
-  <div class="wrap">
-    <div class="panel cta">
-      <div class="cta-copy">
-        <img class="pixel" src="/assets/gob-yes.png" alt="" width="120" height="98">
-        <span class="eyebrow">Coming soon to VS Code</span>
-        <h2>Be first across the bridge.</h2>
-        <p class="lede">Join the waitlist for early access. We'll email you when the extension is ready to install.</p>
-      </div>
-      <div>
-        <form class="wl-form js-waitlist" id="wl-form" data-source="waitlist" novalidate>
-          <label class="hp" for="wl-website">Leave this empty</label>
-          <input class="hp" id="wl-website" name="website" tabindex="-1" autocomplete="off">
-          <div class="field">
-            <label for="wl-email">Email</label>
-            <input id="wl-email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="you@school.edu" required>
-          </div>
-          <div class="two">
-            <div class="field">
-              <label for="wl-role">I'm a</label>
-              <select id="wl-role" name="role">
-                <option value="cs-student">CS student</option>
-                <option value="educator">Professor or TA</option>
-                <option value="developer">Developer</option>
-                <option value="other">Other</option>
-              </select>
+      <!-- Scroll-driven walkthrough -->
+      <section class="walkthrough" id="how-it-works" aria-labelledby="tour-title" data-step="0">
+        <div class="pin">
+          <div class="sequence">
+            <div class="story-bar">
+              <h2 id="tour-title">How it works</h2>
+              <div class="chapter-links" role="group" aria-label="Walkthrough steps">
+                <button type="button" class="step-title" data-position="0" aria-controls="chapter-0" aria-current="step">
+                  Code
+                </button>
+                <button type="button" class="step-title" data-position="1" aria-controls="chapter-1" >
+                  Explain
+                </button>
+                <button type="button" class="step-title" data-position="2" aria-controls="chapter-2" >
+                  Commit
+                </button>
+              </div>
             </div>
-            <div class="field">
-              <label for="wl-school">School <span class="tiny">(optional)</span></label>
-              <input id="wl-school" name="school" type="text" autocomplete="organization" placeholder="UT Austin">
+
+            <!-- Step headlines and descriptions -->
+            <div class="explanation">
+              <div class="chapter" id="chapter-0">
+                <h3><span class="first-word">Code</span> <span class="last-words"><span class="sprite  sprite-wizard" aria-hidden="true"><img src="assets/wizard.webp" alt="" draggable="false"></span><span>with AI.</span></span></h3>
+                <p>Paste code, accept a suggestion, or let an agent edit a file. DrawBridge spots the change in VS Code.</p>
+              </div>
+              <div class="chapter" id="chapter-1">
+                <h3><span class="first-word">Explain</span> <span class="last-words"><span class="sprite  sprite-knight" aria-hidden="true"><img src="assets/knight.webp" alt="" draggable="false"></span><span>it.</span></span></h3>
+                <p>The goblin asks about the lines that changed. If you miss a question, you’ll see how the code works.</p>
+              </div>
+              <div class="chapter" id="chapter-2">
+                <h3><span class="first-word">Commit</span> <span class="last-words"><span class="sprite  sprite-king" aria-hidden="true"><img src="assets/king.webp" alt="" draggable="false"></span><span>it.</span></span></h3>
+                <p>Pass the check to unlock your commit. Your dashboard keeps track of what you’ve learned.</p>
+              </div>
+            </div>
+
+            <!-- Animated code editor -->
+            <div class="theatre" aria-hidden="true">
+              <div class="editor-visual">
+                <div class="filebar">
+                  <span class="lights">
+                    <i>
+                    </i>
+                    <i>
+                    </i>
+                    <i>
+                    </i>
+                  </span>
+                  <span class="filename">
+                    order-totals.ts
+                  </span>
+                </div>
+                <div class="screen">
+                  <div class="snippet">
+                    <div class="line" style="--i:0"><span>1</span><code><b>function</b> <em>orderTotal</em>(items: <u>Item</u>[], tax: <u>number</u>) {</code></div>
+                    <div class="line" style="--i:1"><span>2</span><code>    <b>const</b> sum = items.<em>reduce</em>(</code></div>
+                    <div class="line" style="--i:2"><span>3</span><code>        (n, item) =&gt; n + item.quantity * item.price, <s>0</s></code></div>
+                    <div class="line" style="--i:3"><span>4</span><code>    )</code></div>
+                    <div class="line" style="--i:4"><span>5</span><code>    <b>const</b> total = sum + sum * tax</code></div>
+                    <div class="line" style="--i:5"><span>6</span><code>    <b>return</b> Math.<em>round</em>(total * <s>100</s>) / <s>100</s></code></div>
+                    <div class="line" style="--i:6"><span>7</span><code>}</code></div>
+                  </div>
+                  <svg viewBox="0 0 240 144" preserveAspectRatio="none" class="portcullis" shape-rendering="crispEdges"><g transform="translate(6,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(21,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(36,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(51,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(66,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(81,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(96,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(111,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(126,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(141,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(156,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(171,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(186,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(201,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(216,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(231,0)"><path fill="#1b3028" d="M0 0h5v136H4v3H3v3H2v-3H1v-3H0z"/><path fill="#557264" d="M1 0h1v136H1z"/><path fill="#304a40" d="M2 0h2v136H2z"/></g><g transform="translate(0,18)"><path fill="#243e31" d="M0 0h240v9H0z"/><path fill="#567564" d="M0 0h240v1H0z"/><path fill="#101d16" d="M0 8h240v2H0z"/><rect x="7" y="3" width="3" height="3" fill="#678979"/><rect x="22" y="3" width="3" height="3" fill="#678979"/><rect x="37" y="3" width="3" height="3" fill="#678979"/><rect x="52" y="3" width="3" height="3" fill="#678979"/><rect x="67" y="3" width="3" height="3" fill="#678979"/><rect x="82" y="3" width="3" height="3" fill="#678979"/><rect x="97" y="3" width="3" height="3" fill="#678979"/><rect x="112" y="3" width="3" height="3" fill="#678979"/><rect x="127" y="3" width="3" height="3" fill="#678979"/><rect x="142" y="3" width="3" height="3" fill="#678979"/><rect x="157" y="3" width="3" height="3" fill="#678979"/><rect x="172" y="3" width="3" height="3" fill="#678979"/><rect x="187" y="3" width="3" height="3" fill="#678979"/><rect x="202" y="3" width="3" height="3" fill="#678979"/><rect x="217" y="3" width="3" height="3" fill="#678979"/><rect x="232" y="3" width="3" height="3" fill="#678979"/></g><g transform="translate(0,110)"><path fill="#243e31" d="M0 0h240v9H0z"/><path fill="#567564" d="M0 0h240v1H0z"/><path fill="#101d16" d="M0 8h240v2H0z"/><rect x="7" y="3" width="3" height="3" fill="#678979"/><rect x="22" y="3" width="3" height="3" fill="#678979"/><rect x="37" y="3" width="3" height="3" fill="#678979"/><rect x="52" y="3" width="3" height="3" fill="#678979"/><rect x="67" y="3" width="3" height="3" fill="#678979"/><rect x="82" y="3" width="3" height="3" fill="#678979"/><rect x="97" y="3" width="3" height="3" fill="#678979"/><rect x="112" y="3" width="3" height="3" fill="#678979"/><rect x="127" y="3" width="3" height="3" fill="#678979"/><rect x="142" y="3" width="3" height="3" fill="#678979"/><rect x="157" y="3" width="3" height="3" fill="#678979"/><rect x="172" y="3" width="3" height="3" fill="#678979"/><rect x="187" y="3" width="3" height="3" fill="#678979"/><rect x="202" y="3" width="3" height="3" fill="#678979"/><rect x="217" y="3" width="3" height="3" fill="#678979"/><rect x="232" y="3" width="3" height="3" fill="#678979"/></g></svg>
+                  <div class="checkpoint question-note">
+                    <span class="sprite  sprite-knight" aria-hidden="true">
+                      <img src="assets/knight.webp" alt="" draggable="false">
+                    </span>
+                    <span>
+                      DrawBridge
+                    </span>
+                    <strong>Does <code>orderTotal()</code> include tax?</strong>
+                  </div>
+                  <div class="checkpoint unlock-note">
+                    <span class="sprite  sprite-yes" aria-hidden="true">
+                      <img src="assets/yes.webp" alt="" draggable="false">
+                    </span>
+                    <span>
+                      Check passed
+                    </span>
+                    <strong>Ready to commit.</strong>
+                  </div>
+                  <div class="confetti">
+                    <i style="--x:0cqw;--y:22cqw;--lag:0ms">
+                    </i>
+                    <i style="--x:26cqw;--y:-19cqw;--lag:30ms">
+                    </i>
+                    <i style="--x:-44cqw;--y:3cqw;--lag:60ms">
+                    </i>
+                    <i style="--x:40cqw;--y:21cqw;--lag:90ms">
+                    </i>
+                    <i style="--x:-6cqw;--y:-22cqw;--lag:120ms">
+                    </i>
+                    <i style="--x:-20cqw;--y:22cqw;--lag:150ms">
+                    </i>
+                    <i style="--x:42cqw;--y:-8cqw;--lag:0ms">
+                    </i>
+                    <i style="--x:-44cqw;--y:-16cqw;--lag:30ms">
+                    </i>
+                    <i style="--x:11cqw;--y:21cqw;--lag:60ms">
+                    </i>
+                    <i style="--x:14cqw;--y:-24cqw;--lag:90ms">
+                    </i>
+                    <i style="--x:-40cqw;--y:13cqw;--lag:120ms">
+                    </i>
+                    <i style="--x:48cqw;--y:10cqw;--lag:150ms">
+                    </i>
+                    <i style="--x:-16cqw;--y:-19cqw;--lag:0ms">
+                    </i>
+                    <i style="--x:-8cqw;--y:25cqw;--lag:30ms">
+                    </i>
+                    <i style="--x:36cqw;--y:-17cqw;--lag:60ms">
+                    </i>
+                    <i style="--x:-50cqw;--y:-4cqw;--lag:90ms">
+                    </i>
+                    <i style="--x:21cqw;--y:17cqw;--lag:120ms">
+                    </i>
+                    <i style="--x:2cqw;--y:-26cqw;--lag:150ms">
+                    </i>
+                    <i style="--x:-31cqw;--y:21cqw;--lag:0ms">
+                    </i>
+                    <i style="--x:50cqw;--y:-2cqw;--lag:30ms">
+                    </i>
+                    <i style="--x:-25cqw;--y:-14cqw;--lag:60ms">
+                    </i>
+                    <i style="--x:5cqw;--y:26cqw;--lag:90ms">
+                    </i>
+                    <i style="--x:25cqw;--y:-25cqw;--lag:120ms">
+                    </i>
+                    <i style="--x:-49cqw;--y:7cqw;--lag:150ms">
+                    </i>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="story-actions">
+              <a class="button secondary" href="demo.html">
+                <svg viewBox="0 0 12 14" aria-hidden="true" width="12" height="14" fill="currentColor"><path d="M1 1h2v1h2v2h3v1h2v1h2v2h-2v1H8v1H5v2H3v1H1z"/></svg>
+                Watch demo
+              </a>
+              <a class="button " href="waitlist.html">
+                Join the waitlist
+              </a>
             </div>
           </div>
-          <button class="btn" type="submit">Join the waitlist</button>
-          <p class="form-msg" aria-live="polite"></p>
-        </form>
-        <div class="done" id="wl-done" hidden>
-          <img class="pixel" src="/assets/gob-yes.png" alt="" width="84" height="69">
-          <div><b>You're on the list.</b><p>We'll email you when DrawBridge is ready to install.</p></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer navigation -->
+    <footer>
+      <div class="foot-inner">
+        <a class="foot-logo" href="index.html" aria-label="DrawBridge home">
+          <span class="sprite  sprite-wordmark" aria-hidden="true">
+            <img src="assets/wordmark.webp" alt="" draggable="false">
+          </span>
+        </a>
+        <nav aria-label="Site links">
+          <a href="product.html">
+            Product
+          </a>
+          <a href="index.html#how-it-works">
+            How it works
+          </a>
+          <a href="demo.html">
+            Watch demo
+          </a>
+          <a href="pricing.html">
+            Pricing
+          </a>
+          <a href="download.html">
+            Downloads
+          </a>
+          <a href="team.html">
+            Our team
+          </a>
+          <a href="waitlist.html">
+            Join the waitlist
+          </a>
+        </nav>
+        <div class="footnote">
+          <span>
+            © 2026 DrawBridge
+            <span class="dot">
+              ·
+            </span>
+            A Texas Convergent project
+          </span>
+          <a href="privacy.html">
+            Waitlist privacy
+          </a>
         </div>
       </div>
-    </div>
-  </div>
-</section>
+    </footer>
 
-</main>
-
-<footer>
-  <div class="wrap">
-    <div class="foot-brand">
-      <img src="/assets/logo-sm.png" alt="DrawBridge" width="170" height="69">
-      <p>Checks and balances for AI code. A VS Code extension and dashboard that make sure you understand the code AI writes for you.</p>
-    </div>
-    <div class="foot-cols">
-      <div><h4>Explore</h4><a href="#product">Product</a><a href="#how">How it works</a><a href="#demo">Demo</a><a href="#about">About</a><a href="#download">Download</a></div>
-      <div><h4>Early access</h4><a href="#waitlist">Join the waitlist</a><a href="#about">Meet the team</a></div>
-    </div>
-    <p class="legal">© 2026 DrawBridge. A Texas Convergent project. Not affiliated with or endorsed by The University of Texas at Austin.</p>
-  </div>
-</footer>
-
-<script>
-/* ---------- pixel chart (example data, mirrors the dashboard) ---------- */
-(function () {
-  const cv = document.getElementById('pxchart');
-  if (!cv) return;
-  const weekly = [22, 26, 31, 34, 38, 41, 47];          // example scores, oldest → newest
-  function draw() {
-    const dpr = window.devicePixelRatio || 1;
-    const W = cv.clientWidth, H = cv.clientHeight;
-    cv.width = W * dpr; cv.height = H * dpr;
-    const ctx = cv.getContext('2d');
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, W, H);
-    const left = 30, top = 8, bottom = H - 4;
-    const cols = Math.max(24, Math.floor((W - left) / 9));
-    const rows = 16;
-    const cw = (W - left) / cols, rh = (bottom - top) / rows;
-    const gap = 1.4;
-    ctx.font = '500 10px "Space Grotesk", sans-serif';
-    ctx.fillStyle = '#8d998e'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    [0, 25, 50, 75, 100].forEach(v => ctx.fillText(v + '%', left - 6, bottom - (v / 100) * (bottom - top)));
-    for (let c = 0; c < cols; c++) {
-      const wk = Math.min(weekly.length - 1, Math.floor(c / cols * weekly.length));
-      const val = weekly[wk];
-      const filled = Math.round(val / 100 * rows);
-      const latest = wk === weekly.length - 1;
-      for (let r = 0; r < rows; r++) {
-        const x = left + c * cw + gap / 2, y = bottom - (r + 1) * rh + gap / 2;
-        ctx.fillStyle = r < filled ? (latest ? '#d6efd9' : '#7fc28a') : '#1f241f';
-        ctx.fillRect(x, y, cw - gap, rh - gap);
+    <!-- Demo video player -->
+    <dialog class="cinema" aria-labelledby="film-title">
+      <div class="filmbar">
+        <h2 id="film-title">DrawBridge in VS Code</h2>
+        <button type="button" class="close-film" autofocus aria-label="Close video">
+          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M4 16 16 4" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <template>
+        <video width="1920" height="1080" controls playsinline preload="none" aria-label="DrawBridge in VS Code" aria-describedby="video-description" poster="assets/demo-poster.webp" src="assets/demo.mp4">
+          <track kind="captions" label="English" srclang="en" src="assets/demo.vtt">
+          <a href="assets/demo.mp4">
+            Open demo video
+          </a>
+        </video>
+        <p class="sr" id="video-description">In this silent recording, Claude Code writes a TypeScript function in VS Code. DrawBridge highlights the change and asks what the function returns. When the developer selects the wrong answer, the goblin explains that the result includes each quantity times its price, plus tax, rounded to the nearest cent.</p>
+        <p class="video-error" role="alert" hidden>Video unavailable. <a href="assets/demo.mp4">Open the MP4</a></p>
+      </template>
+      <div class="projection">
+      </div>
+    </dialog>
+    <script>
+      const session = new URLSearchParams(location.search).get("session_id");
+      if (session) {
+        const note = document.createElement("p");
+        note.setAttribute("role", "status");
+        note.className = "checkout-note";
+        note.textContent = "Checkout finished. In DrawBridge Settings, paste this session id: " + session;
+        document.body.appendChild(note);
       }
-    }
-    // goal line at 80%
-    const gy = bottom - 0.8 * (bottom - top);
-    ctx.strokeStyle = '#a9d8b1'; ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(left, gy); ctx.lineTo(W, gy); ctx.stroke(); ctx.setLineDash([]);
-  }
-  draw();
-  let t; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(draw, 120); });
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw);
-})();
-
-/* ---------- reel sound toggle ---------- */
-(function () {
-  const v = document.getElementById('reel'), b = document.getElementById('sound');
-  if (!v || !b) return;
-  b.addEventListener('click', () => {
-    v.muted = !v.muted;
-    if (!v.muted) { v.currentTime = 0; v.play().catch(() => {}); }
-    b.textContent = v.muted ? 'Sound off' : 'Sound on';
-    b.setAttribute('aria-pressed', String(!v.muted));
-  });
-})();
-
-/* ---------- try-a-check quiz ---------- */
-(function () {
-  const opts = [...document.querySelectorAll('.opt')];
-  const verdict = document.getElementById('verdict');
-  const title = document.getElementById('v-title'), text = document.getElementById('v-text');
-  const bridge = document.getElementById('bridge'), gob = document.getElementById('try-gob');
-  const retry = document.getElementById('retry');
-  const EXPLAIN = 'filter keeps an item only the first time it shows up. The Set remembers what has been seen, so repeats are dropped and the original order stays: [3, 1, 2].';
-  opts.forEach(o => o.addEventListener('click', () => {
-    const right = o.dataset.a === '1';
-    opts.forEach(x => { x.disabled = true; if (x.dataset.a === '1') x.classList.add('right'); });
-    if (!right) o.classList.add('wrong');
-    verdict.hidden = false;
-    if (right) {
-      title.textContent = 'CORRECT. BRIDGE LOWERED.'; title.style.color = 'var(--green)';
-      text.textContent = EXPLAIN + ' Your code goes through.';
-      gob.src = '/assets/gob-yes.png'; bridge.style.width = '100%'; retry.hidden = true;
-    } else {
-      title.textContent = 'NOT QUITE.'; title.style.color = 'var(--bad)';
-      text.textContent = EXPLAIN;
-      gob.src = '/assets/gob-no.png'; bridge.style.width = '20%'; retry.hidden = false;
-    }
-  }));
-  retry.addEventListener('click', () => {
-    opts.forEach(x => { x.disabled = false; x.classList.remove('right', 'wrong'); });
-    verdict.hidden = true; bridge.style.width = '0'; gob.src = '/assets/gob-stand.png';
-  });
-})();
-
-/* ---------- downloads ---------- */
-(function () {
-  const grid = document.getElementById("download-grid");
-  if (!grid) return;
-  const status = document.getElementById("download-status");
-  fetch("/releases.json")
-    .then(response => { if (!response.ok) throw new Error("missing"); return response.json(); })
-    .then(render)
-    .catch(() => { if (status) status.textContent = "The latest versions could not be loaded."; });
-
-  function action(label, url) {
-    if (url) {
-      const link = document.createElement("a");
-      link.className = "btn";
-      link.href = url;
-      link.rel = "noopener";
-      link.textContent = label;
-      return link;
-    }
-    const unavailable = document.createElement("span");
-    unavailable.className = "btn ghost";
-    unavailable.setAttribute("aria-disabled", "true");
-    unavailable.textContent = label;
-    return unavailable;
-  }
-
-  function card(title, version, copy, actions) {
-    const panel = document.createElement("article");
-    panel.className = "panel download-card";
-    const heading = document.createElement("h3");
-    heading.textContent = title;
-    const ver = document.createElement("p");
-    ver.className = "ver";
-    ver.textContent = version ? "Version " + version : "Version unavailable";
-    const text = document.createElement("p");
-    text.textContent = copy;
-    const row = document.createElement("div");
-    row.className = "download-actions";
-    actions.forEach(item => row.append(item));
-    panel.append(heading, ver, text, row);
-    return panel;
-  }
-
-  function render(data) {
-    const desktop = data && data.desktop || {};
-    const extension = data && data.extension || {};
-    grid.replaceChildren(
-      card(
-        "Desktop app",
-        desktop.version,
-        "The Windows app updates itself after you install it. macOS comes later.",
-        [
-          action(desktop.windows ? "Download for Windows" : "Not published yet", desktop.windows || ""),
-          action(desktop.mac ? "Download for macOS" : "macOS coming soon", desktop.mac || ""),
-        ],
-      ),
-      card(
-        "VS Code extension",
-        extension.version,
-        "Install the VSIX from VS Code or Cursor. This download does not update itself.",
-        [action(extension.vsix ? "Download the extension" : "Not published yet", extension.vsix || "")],
-      ),
-    );
-  }
-})();
-
-/* ---------- waitlist ---------- */
-(function () {
-  const MSG = {
-    invalid_email: 'That email doesn’t look right. Check it and try again.',
-    not_configured: 'Signups open very soon. Check back in a bit.',
-    server_error: 'Something went wrong on our end. Try again in a minute.',
-    network: 'Couldn’t reach the server. Check your connection and try again.'
-  };
-  document.querySelectorAll('.js-waitlist').forEach(form => {
-    const msg = form.querySelector('.form-msg') || form.nextElementSibling;
-    const btn = form.querySelector('button[type=submit]');
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const data = Object.fromEntries(new FormData(form));
-      data.source = form.dataset.source || '';
-      const email = (data.email || '').trim();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { show(msg, MSG.invalid_email, 'err'); return; }
-      btn.disabled = true; const label = btn.textContent; btn.textContent = 'Joining…';
-      try {
-        const res = await fetch('/api/waitlist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-        const out = await res.json().catch(() => ({}));
-        if (res.ok && out.ok) {
-          if (form.id === 'wl-form') { form.hidden = true; document.getElementById('wl-done').hidden = false; }
-          else { form.reset(); show(msg, out.already ? 'You’re already on the list. We’ll be in touch.' : 'You’re on the list. We’ll email you at launch.', 'ok'); }
-        } else {
-          show(msg, MSG[out.error] || MSG.server_error, 'err');
-        }
-      } catch (_) { show(msg, MSG.network, 'err'); }
-      btn.disabled = false; btn.textContent = label;
-    });
-  });
-  function show(el, text, kind) { if (!el) return; el.textContent = text; el.className = 'form-msg ' + kind; }
-})();
-</script>
-<script>
-/* Intro: two pixel castles build, the bridge lowers, the goblin crosses, the gate lifts. About 2.3s. */
-(() => {
-  const root = document.documentElement, ov = document.getElementById('intro');
-  if (!ov || !root.classList.contains('intro')) return;
-  const cv = document.getElementById('intro-cv'), ctx = cv.getContext('2d');
-  let ended = false, raf = 0, timer = 0;
-  function finish() {
-    if (ended) return; ended = true;
-    clearTimeout(timer); cancelAnimationFrame(raf);
-    ov.classList.add('out');
-    setTimeout(() => { root.classList.remove('intro'); ov.remove(); }, 450);
-  }
-  ov.addEventListener('click', finish);
-  addEventListener('keydown', finish, { once: true });
-
-  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
-  const outBack = x => { x = clamp(x); const c = 1.4; return 1 + (c + 1) * (x - 1) ** 3 + c * (x - 1) ** 2; };
-  const img = src => { const i = new Image(); i.src = src; return i; };
-  const gobA = img('/assets/gob-stand.png'), gobB = img('/assets/gob-yes.png');
-  const TOWER = [
-    'gg..gg..gg', '##..##..##', 'gggggggggg', '##########', '#l######l#', '##########',
-    '####ww####', '####ww####', '####ww####', '##########', '##l####l##', '##########',
-    '##########', '#l######l#', '##########', '##########', '##########', '##########',
-    '##l####l##', '##########', '##########', '#l######l#', '##########', '##########',
-    '##########', '##########'];
-  const COL = { '#': '#1e4a2a', g: '#5fd38a', l: '#2a6b3c', w: '#0b0d0b' };
-  const SW = 44, SH = 26, TW = 10, DECK = 16, HALF = 12;
-  const TAG = 'hold AI code until you understand it.';
-  // Timeline (ms)
-  const BUILD = 440, LOWER = 620, LOCK = 1100, WALK = 1130, WALK_END = 1700, TYPE = 1300, TYPE_END = 1800, OUT = 2300;
-  const rnd = n => { const x = Math.sin(n * 91.7 + 7.3) * 43758.5; return x - Math.floor(x); };
-  let W, H, c, ox, oy;
-  function size() {
-    const dpr = Math.min(2, devicePixelRatio || 1);
-    W = innerWidth; H = innerHeight;
-    cv.width = W * dpr; cv.height = H * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c = Math.max(4, Math.floor(Math.min(W * 0.78 / SW, H * 0.4 / SH)));
-    ox = Math.round((W - SW * c) / 2); oy = Math.round(H * 0.42 - SH * c / 2);
-  }
-  size(); addEventListener('resize', size);
-
-  function tower(t, x0, mirror) {
-    for (let r = 0; r < SH; r++) for (let k = 0; k < TW; k++) {
-      const ch = TOWER[r][mirror ? TW - 1 - k : k]; if (ch === '.') continue;
-      const at = (SH - 1 - r) / SH * BUILD + rnd(r * 31 + k + (mirror ? 999 : 0)) * 150;
-      const p = clamp((t - at) / 100); if (p <= 0) continue;
-      const s = c * (0.4 + 0.6 * p);
-      ctx.fillStyle = COL[ch];
-      ctx.fillRect(ox + (x0 + k) * c + (c - s) / 2, oy + r * c + (c - s) / 2, s + 0.5, s + 0.5);
-    }
-  }
-  function deck(px, py, ang, dir) {
-    ctx.save(); ctx.translate(px, py); ctx.rotate(ang);
-    for (let i = 0; i < HALF; i++) {
-      ctx.fillStyle = i % 3 === 2 ? '#2e8b4a' : '#5fd38a';
-      ctx.fillRect(dir * i * c - (dir < 0 ? c : 0), 0, c + 0.5, c * 2);
-    }
-    ctx.restore();
-    return [px + Math.cos(ang) * dir * HALF * c, py + Math.sin(ang) * dir * HALF * c];
-  }
-  function chain(x1, y1, x2, y2) {
-    const n = Math.max(2, Math.round(Math.hypot(x2 - x1, y2 - y1) / (c * 0.9)));
-    ctx.fillStyle = '#a9d8b1';
-    for (let i = 0; i <= n; i++) { const k = i / n; ctx.fillRect(x1 + (x2 - x1) * k - c * 0.2, y1 + (y2 - y1) * k - c * 0.2, c * 0.4, c * 0.4); }
-  }
-  const t0 = performance.now();
-  function frame(now) {
-    const t = now - t0;
-    ctx.fillStyle = '#0b0d0b'; ctx.fillRect(0, 0, W, H);
-    const sh = t > LOCK && t < LOCK + 220 ? Math.sin((t - LOCK) / 18) * c * 0.35 * (1 - (t - LOCK) / 220) : 0;
-    ctx.save(); ctx.translate(0, sh);
-    const wa = clamp((t - 380) / 260);
-    if (wa > 0) {
-      ctx.globalAlpha = wa;
-      ctx.fillStyle = '#0f2a22'; ctx.fillRect(ox + TW * c, oy + 20 * c, (SW - 2 * TW) * c, 6 * c);
-      ctx.fillStyle = '#1f5a48';
-      for (let r = 20; r < 26; r += 2) for (let k = TW; k < SW - TW; k += 4) {
-        const off = Math.floor((t / 140 + r) % 4);
-        ctx.fillRect(ox + (k + off) * c, oy + r * c, c * 2, c * 0.5);
-      }
-      ctx.globalAlpha = 1;
-    }
-    tower(t, 0, false); tower(t, SW - TW, true);
-    const da = clamp((t - 440) / 160);
-    if (da > 0) {
-      ctx.globalAlpha = da;
-      const p = t < LOWER ? 0 : outBack((t - LOWER) / (LOCK - LOWER));
-      const hy = oy + DECK * c;
-      const tipL = deck(ox + TW * c, hy, -Math.PI / 2 * (1 - p), 1);
-      const tipR = deck(ox + (SW - TW) * c, hy, Math.PI / 2 * (1 - p), -1);
-      chain(ox + (TW - 0.5) * c, oy + 2.5 * c, tipL[0], tipL[1]);
-      chain(ox + (SW - TW + 0.5) * c, oy + 2.5 * c, tipR[0], tipR[1]);
-      ctx.globalAlpha = 1;
-    }
-    const g = gobA.complete && gobA.naturalWidth ? (t > WALK_END + 20 && gobB.complete && gobB.naturalWidth ? gobB : gobA) : null;
-    const ga = clamp((t - (WALK - 110)) / 130);
-    if (g && ga > 0) {
-      const gw = 8 * c, gh = gw * g.naturalHeight / g.naturalWidth;
-      const k = clamp((t - WALK) / (WALK_END - WALK));
-      const x = ox + (TW - 2) * c + (SW - 2 * TW + 2) * c * k;
-      const bob = k > 0 && k < 1 && Math.floor(t / 100) % 2 ? c * 0.6 : 0;
-      ctx.globalAlpha = ga;
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(g, x - gw / 2, oy + DECK * c - gh - bob, gw, gh);
-      ctx.globalAlpha = 1;
-    }
-    ctx.restore();
-    const n = Math.floor(clamp((t - TYPE) / (TYPE_END - TYPE)) * TAG.length);
-    if (n > 0) {
-      const fs = Math.max(17, Math.min(30, c * 1.9));
-      ctx.font = `600 ${fs}px "Space Grotesk", Inter, sans-serif`;
-      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      let x = W / 2 - ctx.measureText(TAG).width / 2; const y = oy + SH * c + fs * 2.1;
-      const cut = TAG.indexOf('understand');
-      const a = TAG.slice(0, Math.min(n, cut)), b = n > cut ? TAG.slice(cut, n) : '';
-      ctx.fillStyle = '#e4ede5'; ctx.fillText(a, x, y); x += ctx.measureText(a).width;
-      ctx.fillStyle = '#5fd38a'; ctx.fillText(b, x, y); x += ctx.measureText(b).width;
-      if (Math.floor(t / 260) % 2 === 0 || n < TAG.length) { ctx.fillStyle = '#e4ede5'; ctx.fillRect(x + 3, y - fs * 0.5, fs * 0.45, fs); }
-    }
-    if (!ended) raf = requestAnimationFrame(frame);
-  }
-  raf = requestAnimationFrame(frame);
-  timer = setTimeout(finish, OUT);
-})();
-</script>
-<script>
-/* Hero goblin: poke it and it questions you back. Five quick pokes and it falls asleep. */
-(function () {
-  const btn = document.getElementById('hero-gob'), say = document.getElementById('gob-say');
-  if (!btn || !say) return;
-  const img = btn.querySelector('img');
-  const SRC = { stand: '/assets/gob-stand.png', no: '/assets/gob-no.png', sleep: '/assets/gob-sleep.png' };
-  [SRC.no, SRC.sleep].forEach(s => { const i = new Image(); i.src = s; });
-  const LINES = [
-    'hey. explain that click.',
-    'did AI write that click?',
-    'no free passes.',
-    "poking me won't lower the bridge.",
-    'the gate stays shut till you explain it.',
-    'ok but what does dedupe() return?',
-    'join the waitlist. then we talk.'
-  ];
-  let i = 0, pokes = 0, asleep = false, tSay, tFace, tReset, tWake;
-
-  function bubble(text, ms) {
-    clearTimeout(tSay);
-    say.textContent = text;
-    say.classList.remove('on'); void say.offsetWidth; say.classList.add('on');
-    tSay = setTimeout(() => say.classList.remove('on'), ms || 2200);
-  }
-  function play(cls) {
-    btn.classList.remove('hop', 'huff'); void btn.offsetWidth; btn.classList.add(cls);
-  }
-  btn.addEventListener('animationend', () => btn.classList.remove('hop', 'huff'));
-
-  btn.addEventListener('click', () => {
-    if (asleep) { play('huff'); bubble('zzz…', 1200); return; }
-    pokes++;
-    clearTimeout(tReset);
-    tReset = setTimeout(() => { pokes = 0; }, 4000);
-
-    if (pokes >= 5) {
-      pokes = 0; asleep = true;
-      clearTimeout(tFace);
-      img.src = SRC.sleep;
-      bubble("ok i'm done. wake me when you ship.", 2400);
-      tWake = setTimeout(() => {
-        asleep = false; img.src = SRC.stand; play('hop');
-        bubble('huh? oh. you again.', 2000);
-      }, 4500);
-      return;
-    }
-    play('hop');
-    img.src = SRC.no;
-    clearTimeout(tFace);
-    tFace = setTimeout(() => { if (!asleep) img.src = SRC.stand; }, 900);
-    bubble(LINES[i++ % LINES.length]);
-  });
-})();
-</script>
-<script>
-  const session = new URLSearchParams(location.search).get("session_id");
-  if (session) {
-    const note = document.createElement("p");
-    note.setAttribute("role", "status");
-    note.style.cssText = "position:fixed;left:16px;right:16px;bottom:16px;z-index:20;margin:0;padding:14px 16px;background:#1c1c1c;color:#d7efe0;border:1px solid rgba(189,219,193,.45);";
-    note.textContent = "Checkout finished. In DrawBridge Settings, paste this session id: " + session;
-    document.body.appendChild(note);
-  }
-</script>
-</body>
+    </script>
+  </body>
 </html>

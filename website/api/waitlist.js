@@ -7,7 +7,7 @@
 const URL_ = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 
-const ROLES = new Set(["cs-student", "educator", "developer", "other", ""]);
+const ROLES = new Set(["cs-student", "student", "educator", "developer", "other", ""]);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 async function redis(...commands) {
