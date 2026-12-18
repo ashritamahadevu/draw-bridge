@@ -1,9 +1,9 @@
-# Copies website/ into Omar21k/drawbridge-site whenever it changes on main,
-# so the site repo always matches this one.
+# Copies website/ into Omar21k/drawbridge-site as soon as it changes on main,
+# so the site repo (and drawbrdge.com, which deploys from it) matches this one.
+# drawbridge-site also checks every 15 minutes on its own, as a backup.
 #
-# Needs one repository secret, SITE_SYNC_TOKEN: a fine-grained GitHub token
-# limited to Omar21k/drawbridge-site with "Contents: Read and write".
-# Without it the job skips with a notice instead of failing.
+# Needs one repository secret, SITE_SYNC_TOKEN: a GitHub token that can write
+# to Omar21k/drawbridge-site. Without it the job skips with a notice.
 
 name: Sync website to drawbridge-site
 
@@ -55,14 +55,20 @@ jobs:
 
       - name: Copy website/ over
         if: steps.token.outputs.ok == 'true'
-        # --delete removes files that were deleted here. .git and the site
-        # repo's own .gitignore are left alone.
-        run: rsync -a --delete --exclude ".git/" --exclude "/.gitignore" source/website/ site/
+        # --delete removes files that were deleted here. The site repo's own
+        # .git, .github (its sync jobs), .gitignore and .vercel are left alone.
+        run: |
+          rsync -a --delete \
+            --exclude "/.git/" --exclude "/.github/" --exclude "/.gitignore" --exclude "/.vercel/" \
+            source/website/ site/
 
       - name: Commit and push if anything changed
         if: steps.token.outputs.ok == 'true'
         working-directory: site
         run: |
+          # Record what was copied so drawbridge-site's 15-minute backup
+          # sync knows it is already up to date.
+          git -C ../source rev-parse HEAD:website > .github/team-website-tree
           git add -A
           if git diff --cached --quiet; then
             echo "drawbridge-site already matches website/."
