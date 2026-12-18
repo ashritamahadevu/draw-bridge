@@ -10,8 +10,10 @@ import {
   type AgentEdit,
   diffAddedText,
   editsFromHookEnvelope,
+  claudeHooksConfigured,
   equivalentText,
   guardDirectory,
+  hookTargetsWorkspace,
   isFreshEvent,
   isIgnoredCodePath,
   looksBinary,
@@ -281,6 +283,9 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
     if (!isEnabled() || !acceptIncoming(body)) {
       return;
     }
+    if (!hookTargetsWorkspace(body, workspaceRoots())) {
+      return;
+    }
     if (!readAgentPause()) {
       onHook(body);
       return;
@@ -288,8 +293,11 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
     collectReview(body);
   };
 
-  const transport = startTransport(home, acceptHook, async () => {
+  const transport = startTransport(home, acceptHook, async (body) => {
     if (!readAgentPause() || !isEnabled()) {
+      return continueWire();
+    }
+    if (!hookTargetsWorkspace(body, workspaceRoots())) {
       return continueWire();
     }
     if (reviewActive || state.processing) {
@@ -385,6 +393,8 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
     }),
   );
 
+  void offerHookSetup(context, home);
+
   context.subscriptions.push({
     dispose: () => {
       if (flushTimer) {
@@ -400,6 +410,12 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
   });
 
   void offerHeldEdits(home, enqueue);
+}
+
+function workspaceRoots(): string[] {
+  return (vscode.workspace.workspaceFolders ?? []).map((folder) =>
+    folder.uri.scheme === "file" ? folder.uri.fsPath : "",
+  ).filter((root) => root.length > 0);
 }
 
 function heldPath(home: string, filePath: string): string {
@@ -970,6 +986,22 @@ async function replaceDocument(doc: vscode.TextDocument, text: string): Promise<
   const edit = new vscode.WorkspaceEdit();
   edit.replace(doc.uri, full, text);
   return vscode.workspace.applyEdit(edit);
+}
+
+async function offerHookSetup(context: vscode.ExtensionContext, home: string): Promise<void> {
+  const claude = readConfig(path.join(home, ".claude", "settings.json"));
+  const dir = guardDirectory(home);
+  const scriptsPresent = fs.existsSync(path.join(dir, "notify.js")) && fs.existsSync(path.join(dir, "pause.js"));
+  if (claude.kind === "ok" && claudeHooksConfigured(claude.value) && scriptsPresent) {
+    return;
+  }
+  const choice = await vscode.window.showInformationMessage(
+    "Comprehension Guard: agent hooks are not installed, so Claude Code edits will not raise a quiz. Progress tracking connects on its own when the DrawBridge desktop app is running.",
+    "Install hooks",
+  );
+  if (choice === "Install hooks") {
+    await installAgentHooks(context, home);
+  }
 }
 
 async function installAgentHooks(

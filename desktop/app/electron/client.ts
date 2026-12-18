@@ -50,7 +50,7 @@ export class DashboardClient {
     }
     let token: string;
     try { token = (await fs.readFile(path.join(this.settings.directory, "pairing-token"), "utf8")).trim(); }
-    catch { return { ok: false, error: "Pairing configuration unavailable. Start the standalone backend with npm.cmd run start:dashboard. If using DRAWBRIDGE_DATA_DIR, set it to the same folder in both terminals, then restart the desktop app." }; }
+    catch { return { ok: false, error: "Pairing configuration unavailable. Quit DrawBridge and open it again. If you set DRAWBRIDGE_DATA_DIR, use that same folder for the backend." }; }
     if (!/^[a-f0-9]{64}$/.test(token)) {
       return { ok: false, error: "The existing pairing-token file is invalid. Check the backend configuration; the desktop app will not replace this file." };
     }
@@ -73,7 +73,7 @@ export class DashboardClient {
         return { ok: false, error: "Pairing was rejected. Check that both terminals use the same DRAWBRIDGE_DATA_DIR and DRAWBRIDGE_PORT. The existing token has not been changed." };
       }
       if (response.status === 404 && (route === "/v1/projects" || route === "/v1/home")) {
-        return { ok: false, error: "This backend does not support " + (route === "/v1/home" ? "Home summaries" : "project summaries") + " yet. Stop it, run npm.cmd run start:dashboard from the updated repository, then Refresh." };
+        return { ok: false, error: "This backend does not support " + (route === "/v1/home" ? "Home summaries" : "project summaries") + " yet. Quit DrawBridge and open it again, then Refresh." };
       }
       if (!response.ok) return { ok: false, error: `The local backend returned HTTP ${response.status}. Check its terminal, then Refresh.` };
       const value: unknown = await response.json();
@@ -81,7 +81,7 @@ export class DashboardClient {
       return { ok: true, data: value };
     } catch {
       // Never return raw exceptions, response bodies or authorization headers to React.
-      return { ok: false, error: "Local backend unavailable or timed out. Keep npm.cmd run start:dashboard running in another terminal, check the port settings, then Refresh." };
+      return { ok: false, error: "Local backend unavailable or timed out. Quit DrawBridge and open it again, then Refresh." };
     }
   }
 

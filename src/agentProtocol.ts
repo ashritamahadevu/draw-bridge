@@ -224,6 +224,32 @@ export function isOurHookCommand(command: unknown): boolean {
   return isNotifyCommand(command) || isPauseCommand(command);
 }
 
+function eventHasGuardScript(value: unknown, eventName: string, scriptName: string): boolean {
+  const groups = asRecord(asRecord(value)?.hooks)?.[eventName];
+  if (!Array.isArray(groups)) {
+    return false;
+  }
+  for (const group of groups) {
+    const list = asRecord(group)?.hooks;
+    if (!Array.isArray(list)) {
+      continue;
+    }
+    for (const hook of list) {
+      if (isGuardScript(asRecord(hook)?.command, scriptName)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Claude Code will notify and pause only when both hook events point at the guard scripts. */
+export function claudeHooksConfigured(value: unknown): boolean {
+  return eventHasGuardScript(value, "PreToolUse", "notify.js")
+    && eventHasGuardScript(value, "PreToolUse", "pause.js")
+    && eventHasGuardScript(value, "PostToolUse", "notify.js");
+}
+
 function isGuardScript(command: unknown, scriptName: string): boolean {
   if (typeof command !== "string") {
     return false;
@@ -387,6 +413,57 @@ export function editsFromHookEnvelope(
     return edits;
   }
   return edits.map((edit) => ({ ...edit, userPrompt }));
+}
+
+export function isInsideWorkspace(filePath: string, roots: string[]): boolean {
+  if (!filePath.trim() || roots.length === 0) {
+    return false;
+  }
+  const target = normPath(filePath);
+  return roots.some((root) => {
+    if (!root.trim()) {
+      return false;
+    }
+    const base = normPath(root);
+    return target === base || target.startsWith(base + path.sep);
+  });
+}
+
+/** True when a hook event names a file inside one of the open workspace folders. */
+export function hookTargetsWorkspace(body: unknown, roots: string[]): boolean {
+  return pathsFromHook(body).some((filePath) => isInsideWorkspace(filePath, roots));
+}
+
+function pathsFromHook(body: unknown): string[] {
+  const record = asRecord(body);
+  if (!record) {
+    return [];
+  }
+  const payload = flattenToolCall(asRecord(record.payload) ?? record);
+  const cwd = stringField(payload, "cwd");
+  const input = asRecord(parseMaybe(payload.tool_input ?? payload.toolInput)) ?? {};
+  const raw = [filePathFrom(input, payload)];
+  const edits = Array.isArray(input.edits) ? input.edits : Array.isArray(payload.edits) ? payload.edits : [];
+  for (const edit of edits) {
+    const item = asRecord(edit);
+    if (!item) {
+      continue;
+    }
+    raw.push(stringField(item, "file_path") || stringField(item, "filePath") || stringField(item, "path"));
+  }
+  const found: string[] = [];
+  for (const item of raw) {
+    const resolved = resolveFilePath(item, cwd);
+    if (resolved) {
+      found.push(resolved);
+    }
+  }
+  for (const edit of editsFromHookEnvelope(body)) {
+    if (edit.filePath) {
+      found.push(edit.filePath);
+    }
+  }
+  return found;
 }
 
 /**

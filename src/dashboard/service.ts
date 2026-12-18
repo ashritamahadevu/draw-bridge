@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { DashboardOutbox } from "./outbox";
@@ -28,6 +29,36 @@ const SETTINGS_AT = "comprehensionGuard.desktopSettingsUpdatedAt";
 const PROFILE_KEY = "comprehensionGuard.profile";
 const services = new WeakMap<vscode.ExtensionContext, DashboardOutbox>();
 const enabled = () => vscode.workspace.getConfiguration("comprehensionGuard").get<boolean>("desktopSyncEnabled", false);
+const DEFAULT_DESKTOP_ENDPOINT = "http://127.0.0.1:43821";
+
+export async function tryAutoPairDesktop(context: vscode.ExtensionContext): Promise<"already" | "connected" | "waiting" | "unavailable"> {
+  if (vscode.env.remoteName) return "unavailable";
+  if (enabled() && await context.secrets.get(SECRET)) return "already";
+  const tokenPath = path.join(os.homedir(), ".drawbridge", "pairing-token");
+  let token = "";
+  try {
+    token = (await fs.readFile(tokenPath, "utf8")).trim();
+  } catch {
+    return "unavailable";
+  }
+  if (!/^[a-f0-9]{64}$/.test(token)) return "unavailable";
+  const port = process.env.DRAWBRIDGE_PORT;
+  const endpoint = localEndpoint(port ? "http://127.0.0.1:" + port : DEFAULT_DESKTOP_ENDPOINT);
+  try {
+    const response = await fetch(endpoint + "/v1/status", {
+      headers: { Authorization: "Bearer " + token },
+      signal: AbortSignal.timeout(1500),
+    });
+    if (!response.ok) return "waiting";
+  } catch {
+    return "waiting";
+  }
+  await context.secrets.store(SECRET, token);
+  await context.globalState.update(ENDPOINT, endpoint);
+  await vscode.workspace.getConfiguration("comprehensionGuard").update("desktopSyncEnabled", true, vscode.ConfigurationTarget.Global);
+  await flush(context);
+  return "connected";
+}
 let suppressSettingsPush = false;
 
 function outbox(context: vscode.ExtensionContext): DashboardOutbox {
@@ -398,7 +429,17 @@ export async function recordPrepSet(
 
 export function registerDashboardSync(context: vscode.ExtensionContext): void {
   const retry = () => { if (enabled()) void flush(context).catch(() => {}); };
-  const timer = setInterval(retry, 15000);
+  let announced = false;
+  const pair = () => {
+    void tryAutoPairDesktop(context).then((result) => {
+      if (result === "connected" && !announced) {
+        announced = true;
+        void vscode.window.showInformationMessage("DrawBridge desktop is connected. New checks show up in History and Growth.");
+      }
+    }).catch(() => {});
+  };
+  pair();
+  const timer = setInterval(() => { retry(); pair(); }, 15000);
   context.subscriptions.push({ dispose: () => clearInterval(timer) });
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
     if (suppressSettingsPush) return;
@@ -412,6 +453,15 @@ export function registerDashboardSync(context: vscode.ExtensionContext): void {
   }));
   context.subscriptions.push(vscode.commands.registerCommand("comprehensionGuard.connectDesktop", async () => {
     if (vscode.env.remoteName) { void vscode.window.showWarningMessage("Desktop sync currently supports local VS Code windows only."); return; }
+    const paired = await tryAutoPairDesktop(context);
+    if (paired === "connected" || paired === "already") {
+      void vscode.window.showInformationMessage("DrawBridge desktop is connected. New checks show up in History and Growth.");
+      return;
+    }
+    if (paired === "waiting") {
+      void vscode.window.showInformationMessage("DrawBridge found the desktop app, but it is not running. Start it, and this window will connect on its own.");
+      return;
+    }
     const selected = await vscode.window.showOpenDialog({ canSelectMany: false, title: "Select the desktop backend's pairing-token file" });
     if (!selected?.[0]) return;
     const endpoint = await vscode.window.showInputBox({ prompt: "Desktop backend address", value: "http://127.0.0.1:43821" });

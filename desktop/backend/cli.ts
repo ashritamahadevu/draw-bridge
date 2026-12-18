@@ -23,7 +23,7 @@ async function main() {
   });
   console.log("Dashboard backend: " + backend.endpoint);
   console.log("Pairing token file: " + tokenPath);
-  console.log("Run 'Comprehension Guard: Connect Desktop Dashboard' in VS Code and select that file.");
+  console.log("The extension connects to this backend on its own.");
   let closing = false;
   const stop = () => { if (!closing) { closing = true; void backend.close().catch(() => { process.exitCode = 1; }); } };
   process.on("SIGINT", stop); process.on("SIGTERM", stop);

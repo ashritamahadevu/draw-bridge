@@ -1,5 +1,7 @@
 import { app, BrowserWindow, ipcMain, session, shell, type IpcMainInvokeEvent } from "electron";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import * as fs from "node:fs";
+import * as net from "node:net";
 import { autoUpdater } from "electron-updater";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -14,6 +16,46 @@ let window: BrowserWindow | null = null;
 let latestUpdate: UpdateStatus | null = null;
 const demoScenarios = !app.isPackaged;
 const client = DashboardClient.fromEnvironment({ demoScenarios });
+let backendProcess: ChildProcess | null = null;
+
+function backendScript(): string {
+  if (app.isPackaged) return path.join(process.resourcesPath, "dashboard-backend.cjs");
+  return path.join(__dirname, "..", "..", "..", "dist", "dashboard-backend.cjs");
+}
+
+function portOpen(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: "127.0.0.1", port });
+    const finish = (open: boolean) => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(open);
+    };
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
+}
+
+async function ensureBackend(): Promise<void> {
+  const port = Number(process.env.DRAWBRIDGE_PORT ?? 43821);
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || await portOpen(port)) return;
+  const script = backendScript();
+  if (!fs.existsSync(script)) return;
+  backendProcess = spawn(process.execPath, [script], {
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: "1",
+      DRAWBRIDGE_DEMO_SCENARIOS: app.isPackaged ? "" : "1",
+    },
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  backendProcess.on("exit", () => { backendProcess = null; });
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline && !(await portOpen(port))) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
 
 function externalUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -92,7 +134,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => focusWindow());
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
+    await ensureBackend();
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
     ipcMain.handle("dashboard:home", event =>
@@ -175,4 +218,5 @@ if (!app.requestSingleInstanceLock()) {
     app.on("activate", () => { if (!window) createWindow(); });
   });
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
+  app.on("before-quit", () => { backendProcess?.kill(); });
 }

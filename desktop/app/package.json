@@ -9,8 +9,8 @@
   },
   "scripts": {
     "build": "tsc --noEmit && tsc -p tsconfig.electron.json && vite build && node scripts/build-electron.mjs",
-    "start": "tsc --noEmit && tsc -p tsconfig.electron.json && vite build --mode testing && node scripts/build-electron.mjs && electron .",
-    "dist": "npm run build && electron-builder --win",
+    "start": "node ../../scripts/build-dashboard.cjs && tsc --noEmit && tsc -p tsconfig.electron.json && vite build --mode testing && node scripts/build-electron.mjs && electron .",
+    "dist": "node ../../scripts/build-dashboard.cjs && npm run build && electron-builder --win",
     "test": "node scripts/test-client.mjs",
     "test:smoke": "node scripts/smoke.mjs"
   },
@@ -19,6 +19,7 @@
     "productName": "DrawBridge",
     "directories": { "output": "release" },
     "files": ["build/**/*", "package.json"],
+    "extraResources": [{ "from": "../../dist/dashboard-backend.cjs", "to": "dashboard-backend.cjs" }],
     "publish": {
       "provider": "github",
       "owner": "ashritamahadevu",

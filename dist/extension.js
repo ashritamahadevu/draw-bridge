@@ -399,6 +399,38 @@ var init_outbox = __esm({
 });
 
 // src/dashboard/service.ts
+async function tryAutoPairDesktop(context) {
+  if (vscode3.env.remoteName)
+    return "unavailable";
+  if (enabled() && await context.secrets.get(SECRET))
+    return "already";
+  const tokenPath = path3.join(os.homedir(), ".drawbridge", "pairing-token");
+  let token = "";
+  try {
+    token = (await fs2.readFile(tokenPath, "utf8")).trim();
+  } catch {
+    return "unavailable";
+  }
+  if (!/^[a-f0-9]{64}$/.test(token))
+    return "unavailable";
+  const port = process.env.DRAWBRIDGE_PORT;
+  const endpoint = localEndpoint(port ? "http://127.0.0.1:" + port : DEFAULT_DESKTOP_ENDPOINT);
+  try {
+    const response = await fetch(endpoint + "/v1/status", {
+      headers: { Authorization: "Bearer " + token },
+      signal: AbortSignal.timeout(1500)
+    });
+    if (!response.ok)
+      return "waiting";
+  } catch {
+    return "waiting";
+  }
+  await context.secrets.store(SECRET, token);
+  await context.globalState.update(ENDPOINT, endpoint);
+  await vscode3.workspace.getConfiguration("comprehensionGuard").update("desktopSyncEnabled", true, vscode3.ConfigurationTarget.Global);
+  await flush(context);
+  return "connected";
+}
 function outbox(context) {
   let result = services.get(context);
   if (!result) {
@@ -428,8 +460,8 @@ function projectOf(filePath) {
   const file = filePath ? vscode3.Uri.file(filePath) : void 0;
   const folder = file ? vscode3.workspace.getWorkspaceFolder?.(file) : vscode3.workspace.workspaceFolders?.[0];
   const projectKey = folder?.uri.toString() ?? "unassigned";
-  const relative3 = folder && filePath ? path3.relative(folder.uri.fsPath, filePath).replace(/\\/g, "/") : filePath?.replace(/\\/g, "/") ?? null;
-  const safe = relative3 && isRelativePath(relative3) ? relative3 : null;
+  const relative4 = folder && filePath ? path3.relative(folder.uri.fsPath, filePath).replace(/\\/g, "/") : filePath?.replace(/\\/g, "/") ?? null;
+  const safe = relative4 && isRelativePath(relative4) ? relative4 : null;
   return {
     id: (0, import_node_crypto2.createHash)("sha256").update(projectKey).digest("hex"),
     name: folder?.name ?? "Unassigned",
@@ -510,16 +542,16 @@ async function recordRecallCard(context, row) {
 async function recordFile(context, row) {
   if (!enabled() || vscode3.env.remoteName)
     return;
-  const relative3 = projectOf(row.path).relative;
-  if (!relative3)
+  const relative4 = projectOf(row.path).relative;
+  if (!relative4)
     return;
   const event = {
     schemaVersion: 1,
     type: "file.updated",
-    eventId: "file-" + (0, import_node_crypto2.createHash)("sha256").update(relative3).digest("hex").slice(0, 24),
+    eventId: "file-" + (0, import_node_crypto2.createHash)("sha256").update(relative4).digest("hex").slice(0, 24),
     installationId: installationId(context),
     occurredAt: row.updatedAt,
-    path: relative3,
+    path: relative4,
     concepts: row.concepts,
     topic: row.topic ?? "",
     passed: row.passed,
@@ -704,7 +736,21 @@ function registerDashboardSync(context) {
       void flush(context).catch(() => {
       });
   };
-  const timer = setInterval(retry, 15e3);
+  let announced = false;
+  const pair = () => {
+    void tryAutoPairDesktop(context).then((result) => {
+      if (result === "connected" && !announced) {
+        announced = true;
+        void vscode3.window.showInformationMessage("DrawBridge desktop is connected. New checks show up in History and Growth.");
+      }
+    }).catch(() => {
+    });
+  };
+  pair();
+  const timer = setInterval(() => {
+    retry();
+    pair();
+  }, 15e3);
   context.subscriptions.push({ dispose: () => clearInterval(timer) });
   context.subscriptions.push(vscode3.workspace.onDidChangeConfiguration((e) => {
     if (suppressSettingsPush)
@@ -723,6 +769,15 @@ function registerDashboardSync(context) {
   context.subscriptions.push(vscode3.commands.registerCommand("comprehensionGuard.connectDesktop", async () => {
     if (vscode3.env.remoteName) {
       void vscode3.window.showWarningMessage("Desktop sync currently supports local VS Code windows only.");
+      return;
+    }
+    const paired = await tryAutoPairDesktop(context);
+    if (paired === "connected" || paired === "already") {
+      void vscode3.window.showInformationMessage("DrawBridge desktop is connected. New checks show up in History and Growth.");
+      return;
+    }
+    if (paired === "waiting") {
+      void vscode3.window.showInformationMessage("DrawBridge found the desktop app, but it is not running. Start it, and this window will connect on its own.");
       return;
     }
     const selected = await vscode3.window.showOpenDialog({ canSelectMany: false, title: "Select the desktop backend's pairing-token file" });
@@ -757,12 +812,13 @@ function registerDashboardSync(context) {
   }));
   retry();
 }
-var vscode3, fs2, path3, import_node_crypto2, SECRET, ENDPOINT, LAST_SYNC, SETTINGS_AT, PROFILE_KEY, services, enabled, suppressSettingsPush, newDashboardCheckId;
+var vscode3, fs2, os, path3, import_node_crypto2, SECRET, ENDPOINT, LAST_SYNC, SETTINGS_AT, PROFILE_KEY, services, enabled, DEFAULT_DESKTOP_ENDPOINT, suppressSettingsPush, newDashboardCheckId;
 var init_service = __esm({
   "src/dashboard/service.ts"() {
     "use strict";
     vscode3 = __toESM(require("vscode"));
     fs2 = __toESM(require("node:fs/promises"));
+    os = __toESM(require("node:os"));
     path3 = __toESM(require("node:path"));
     import_node_crypto2 = require("node:crypto");
     init_outbox();
@@ -774,6 +830,7 @@ var init_service = __esm({
     PROFILE_KEY = "comprehensionGuard.profile";
     services = /* @__PURE__ */ new WeakMap();
     enabled = () => vscode3.workspace.getConfiguration("comprehensionGuard").get("desktopSyncEnabled", false);
+    DEFAULT_DESKTOP_ENDPOINT = "http://127.0.0.1:43821";
     suppressSettingsPush = false;
     newDashboardCheckId = () => (0, import_node_crypto2.randomUUID)();
   }
@@ -1262,9 +1319,9 @@ __export(extension_exports, {
 });
 module.exports = __toCommonJS(extension_exports);
 var import_node_module2 = require("node:module");
-var fs7 = __toESM(require("node:fs"));
-var path8 = __toESM(require("node:path"));
-var vscode15 = __toESM(require("vscode"));
+var fs8 = __toESM(require("node:fs"));
+var path9 = __toESM(require("node:path"));
+var vscode16 = __toESM(require("vscode"));
 
 // src/pasteGuard.ts
 var import_node_crypto3 = require("node:crypto");
@@ -1505,11 +1562,11 @@ function normPath(fsPath) {
 function guardDirectory(homeDir) {
   return path.join(homeDir, ".comprehension-guard");
 }
-function resolveGuardHome(envValue, homedir3) {
+function resolveGuardHome(envValue, homedir6) {
   if (envValue && envValue.trim()) {
     return path.resolve(envValue.trim());
   }
-  return homedir3;
+  return homedir6;
 }
 function snapshotFileName(absPath) {
   const key2 = path.resolve(absPath);
@@ -1587,6 +1644,27 @@ function shouldUseDiskFallback(input) {
     return false;
   }
   return true;
+}
+function eventHasGuardScript(value, eventName, scriptName) {
+  const groups = asRecord(asRecord(value)?.hooks)?.[eventName];
+  if (!Array.isArray(groups)) {
+    return false;
+  }
+  for (const group of groups) {
+    const list = asRecord(group)?.hooks;
+    if (!Array.isArray(list)) {
+      continue;
+    }
+    for (const hook of list) {
+      if (isGuardScript(asRecord(hook)?.command, scriptName)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+function claudeHooksConfigured(value) {
+  return eventHasGuardScript(value, "PreToolUse", "notify.js") && eventHasGuardScript(value, "PreToolUse", "pause.js") && eventHasGuardScript(value, "PostToolUse", "notify.js");
 }
 function isGuardScript(command, scriptName) {
   if (typeof command !== "string") {
@@ -1728,6 +1806,53 @@ function editsFromHookEnvelope(body, opts) {
   }
   return edits.map((edit) => ({ ...edit, userPrompt }));
 }
+function isInsideWorkspace(filePath, roots) {
+  if (!filePath.trim() || roots.length === 0) {
+    return false;
+  }
+  const target = normPath(filePath);
+  return roots.some((root) => {
+    if (!root.trim()) {
+      return false;
+    }
+    const base = normPath(root);
+    return target === base || target.startsWith(base + path.sep);
+  });
+}
+function hookTargetsWorkspace(body, roots) {
+  return pathsFromHook(body).some((filePath) => isInsideWorkspace(filePath, roots));
+}
+function pathsFromHook(body) {
+  const record = asRecord(body);
+  if (!record) {
+    return [];
+  }
+  const payload = flattenToolCall(asRecord(record.payload) ?? record);
+  const cwd = stringField(payload, "cwd");
+  const input = asRecord(parseMaybe(payload.tool_input ?? payload.toolInput)) ?? {};
+  const raw = [filePathFrom(input, payload)];
+  const edits = Array.isArray(input.edits) ? input.edits : Array.isArray(payload.edits) ? payload.edits : [];
+  for (const edit of edits) {
+    const item = asRecord(edit);
+    if (!item) {
+      continue;
+    }
+    raw.push(stringField(item, "file_path") || stringField(item, "filePath") || stringField(item, "path"));
+  }
+  const found = [];
+  for (const item of raw) {
+    const resolved = resolveFilePath(item, cwd);
+    if (resolved) {
+      found.push(resolved);
+    }
+  }
+  for (const edit of editsFromHookEnvelope(body)) {
+    if (edit.filePath) {
+      found.push(edit.filePath);
+    }
+  }
+  return found;
+}
 function prepareHeldEdit(edit, fileText, baseline) {
   const prompt = edit.userPrompt?.trim() ?? "";
   const landed = fileText ?? edit.restore?.next ?? edit.next;
@@ -1776,6 +1901,13 @@ function prepareHeldEdit(edit, fileText, baseline) {
   }
   return { ...edit, snippet };
 }
+function dogfoodSkillPaths(homeDir) {
+  return [
+    path.join(homeDir, ".claude", "skills", "drawbridge-dogfood", "SKILL.md"),
+    path.join(homeDir, ".cursor", "skills", "drawbridge-dogfood", "SKILL.md"),
+    path.join(homeDir, ".codex", "skills", "drawbridge-dogfood", "SKILL.md")
+  ];
+}
 function planHookInstall(opts) {
   const scriptPath = path.join(guardDirectory(opts.homeDir), "notify.js");
   const command = hookCommand(opts.nodePath, scriptPath);
@@ -1797,6 +1929,11 @@ function planHookInstall(opts) {
     const pausePath = path.join(guardDirectory(opts.homeDir), "pause.js");
     pauseCommand = hookCommand(opts.nodePath, pausePath);
     writes.push({ path: pausePath, contents: opts.pauseSource });
+  }
+  if (typeof opts.skillSource === "string" && opts.skillSource.trim()) {
+    for (const skillPath of dogfoodSkillPaths(opts.homeDir)) {
+      writes.push({ path: skillPath, contents: opts.skillSource });
+    }
   }
   mergeProduct(
     "Claude Code",
@@ -2662,6 +2799,7 @@ function acceptedText(fsPath) {
 }
 
 // src/quiz.ts
+var os2 = __toESM(require("node:os"));
 var vscode7 = __toESM(require("vscode"));
 
 // src/decision.ts
@@ -2870,8 +3008,8 @@ function runSpec(spec, promptFile, model, timeoutMs) {
   return runDirect(spec, commandArgs, promptFile, timeoutMs);
 }
 function runDirect(spec, commandArgs, promptFile, timeoutMs) {
-  const { readFileSync: readFileSync4 } = require("fs");
-  const prompt = readFileSync4(promptFile, "utf8");
+  const { readFileSync: readFileSync5 } = require("fs");
+  const prompt = readFileSync5(promptFile, "utf8");
   const args = spec.delivery === "argument" ? insertPrompt(commandArgs, prompt) : commandArgs;
   return new Promise((resolve2, reject) => {
     const child = (0, import_child_process.spawn)(spec.command, args, {
@@ -4588,6 +4726,15 @@ function getWebviewHtml(webview, _snippet, _language, nonce, uris) {
     .dispute-btn-result:hover  { background: rgba(116,171,123,0.16); border-color: #74ab7b; }
     .dispute-btn-result:active { transform: scale(0.95); }
 
+    .report-problem-btn {
+      display: inline-flex; align-items: center;
+      margin-top: 8px; padding: 4px 8px;
+      font-family: var(--vscode-font-family); font-size: 12px;
+      color: var(--vscode-descriptionForeground);
+      background: transparent; border: none; cursor: pointer;
+      text-decoration: underline;
+    }
+
     /* Brand logo above question */
     .brand-logo-img {
       display: block;
@@ -4989,6 +5136,7 @@ function getWebviewHtml(webview, _snippet, _language, nonce, uris) {
         Submit!
       </button>
       <p class="validation-msg" id="validation-msg" aria-live="polite"></p>
+      <button type="button" class="report-problem-btn">Report a problem</button>
     </div>
 
   </div>
@@ -5010,6 +5158,7 @@ function getWebviewHtml(webview, _snippet, _language, nonce, uris) {
       <button type="button" class="result-lower-arrow hidden" id="result-continue-btn">
         <img src="${uris.arrowDown}" width="55" height="27" alt="" aria-hidden="true">
       </button>
+      <button type="button" class="report-problem-btn">Report a problem</button>
     </div>
   </div>
 
@@ -5028,6 +5177,7 @@ function getWebviewHtml(webview, _snippet, _language, nonce, uris) {
       </button>
       <button type="button" class="result-next-q-btn hidden" id="result-next-q-btn">Next Question</button>
       <button type="button" class="dispute-btn-result hidden" id="dispute-btn">My answer was right</button>
+      <button type="button" class="report-problem-btn">Report a problem</button>
     </div>
   </div>
 
@@ -5421,6 +5571,13 @@ function getWebviewHtml(webview, _snippet, _language, nonce, uris) {
     vscode.postMessage({ type: "dispute", answer: lastAnswer });
   });
 
+  var reportButtons = document.querySelectorAll(".report-problem-btn");
+  for (var r = 0; r < reportButtons.length; r++) {
+    reportButtons[r].addEventListener("click", function () {
+      vscode.postMessage({ type: "report" });
+    });
+  }
+
   expNextBtn.addEventListener("click", function () {
     vscode.postMessage({ type: "next_question" });
   });
@@ -5606,6 +5763,10 @@ function createQuizPanel(snippet, language, extensionUri) {
       resolvePending({ type: "dispute", answer: typeof msg.answer === "string" ? msg.answer : "" });
       return;
     }
+    if (msg.type === "report") {
+      void vscode6.commands.executeCommand("comprehensionGuard.reportProblem");
+      return;
+    }
     if (msg.type !== "submit" || grading)
       return;
     resolvePending({
@@ -5694,7 +5855,244 @@ function createQuizPanel(snippet, language, extensionUri) {
 
 // src/quiz.ts
 init_service();
+
+// src/dogfood.ts
+var fs3 = __toESM(require("node:fs"));
+var path4 = __toESM(require("node:path"));
+var DOGFOOD_REPO = "ashritamahadevu/draw-bridge";
+var DOGFOOD_LABEL = "dogfood";
+var MAX_EVENTS = 5;
+function dogfoodFilePath(homeDir) {
+  return path4.join(guardDirectory(homeDir), "dogfood.json");
+}
+function clip(value, max) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  return value.replace(/[\r\n]/g, " ").trim().slice(0, max);
+}
+function finiteNumber(value, fallback) {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+function workspaceRelativePath(filePath, roots) {
+  if (!filePath || !filePath.trim()) {
+    return void 0;
+  }
+  const trimmed = filePath.trim();
+  const portable = trimmed.replace(/\\/g, "/");
+  const absolute = path4.win32.isAbsolute(trimmed) || path4.posix.isAbsolute(portable) || /^[a-zA-Z]:/.test(portable);
+  if (!absolute) {
+    return safeRelative(portable);
+  }
+  for (const root of roots) {
+    if (!root) {
+      continue;
+    }
+    const rel = path4.relative(root, trimmed);
+    if (!rel || rel.startsWith("..") || path4.isAbsolute(rel)) {
+      continue;
+    }
+    return safeRelative(rel.replace(/\\/g, "/"));
+  }
+  return void 0;
+}
+function safeRelative(portable) {
+  const normalized = portable.replace(/\\/g, "/").replace(/^\.\/+/, "").trim();
+  if (!normalized || normalized.length > 240 || normalized.split("/").includes("..")) {
+    return void 0;
+  }
+  if (path4.win32.isAbsolute(normalized) || path4.posix.isAbsolute(normalized) || /^[a-zA-Z]:/.test(normalized)) {
+    return void 0;
+  }
+  return normalized;
+}
+function readDogfoodSettings(config) {
+  const preset = clip(config.get("checkPreset", "standard"), 40);
+  return {
+    enabled: config.get("enabled", true) !== false,
+    charThreshold: finiteNumber(config.get("charThreshold", 200), 200),
+    minAnswerLength: finiteNumber(config.get("minAnswerLength", 15), 15),
+    provider: clip(config.get("provider", "openai"), 40) || "openai",
+    model: clip(config.get("model", ""), 80),
+    gradingMode: clip(config.get("gradingMode", "free-text"), 40) || "free-text",
+    nonCriticalPassFraction: finiteNumber(config.get("nonCriticalPassFraction", 0.5), 0.5),
+    mode: clip(config.get("mode", "auto"), 40) || "auto",
+    walkthroughFileThreshold: finiteNumber(config.get("walkthroughFileThreshold", 7), 7),
+    walkthroughLineThreshold: finiteNumber(config.get("walkthroughLineThreshold", 500), 500),
+    maxFollowups: finiteNumber(config.get("maxFollowups", 3), 3),
+    agentPause: config.get("agentPause", true) !== false,
+    checkPreset: preset === "quick" || preset === "deep" ? preset : "standard"
+  };
+}
+function snapshotFrom(raw, fallback) {
+  const row = raw && typeof raw === "object" ? raw : {};
+  const settings = row.settings && typeof row.settings === "object" ? readDogfoodSettings({
+    get(section, defaultValue) {
+      const value = row.settings[section];
+      return value === void 0 ? defaultValue : value;
+    }
+  }) : fallback.settings;
+  return {
+    extensionVersion: clip(row.extensionVersion, 40) || fallback.extensionVersion,
+    editor: clip(row.editor, 40) || fallback.editor,
+    editorVersion: clip(row.editorVersion, 40) || fallback.editorVersion,
+    os: clip(row.os, 40) || fallback.os,
+    settings
+  };
+}
+function eventFrom(raw) {
+  if (!raw || typeof raw !== "object") {
+    return void 0;
+  }
+  const row = raw;
+  const source = clip(row.source, 40);
+  const outcome = clip(row.outcome, 40);
+  if (!source || !outcome) {
+    return void 0;
+  }
+  const tags = Array.isArray(row.conceptTags) ? row.conceptTags.filter((tag) => typeof tag === "string").map((tag) => clip(tag, 80)).filter((tag) => tag.length > 0).slice(0, 12) : [];
+  const filePath = typeof row.filePath === "string" ? safeRelative(row.filePath) : void 0;
+  const timestamp = typeof row.timestamp === "number" && Number.isFinite(row.timestamp) ? row.timestamp : Date.now();
+  return {
+    timestamp,
+    source,
+    outcome,
+    language: clip(row.language, 40),
+    conceptTags: tags,
+    ...filePath ? { filePath } : {}
+  };
+}
+function loadDogfoodPacket(filePath, fallback) {
+  let raw;
+  try {
+    raw = fs3.readFileSync(filePath, "utf8");
+  } catch {
+    return void 0;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return void 0;
+  }
+  const row = parsed && typeof parsed === "object" ? parsed : {};
+  const events = Array.isArray(row.events) ? row.events.map(eventFrom).filter((event) => event !== void 0).slice(-MAX_EVENTS) : [];
+  return { ...snapshotFrom(parsed, fallback), events };
+}
+function recordDogfoodCheck(filePath, snapshot, event) {
+  const cleanSnapshot = snapshotFrom(snapshot, snapshot);
+  const cleanEvent = eventFrom(event);
+  const previous = loadDogfoodPacket(filePath, cleanSnapshot);
+  const events = [...previous?.events ?? [], ...cleanEvent ? [cleanEvent] : []].slice(-MAX_EVENTS);
+  const packet = { ...cleanSnapshot, events };
+  fs3.mkdirSync(path4.dirname(filePath), { recursive: true });
+  fs3.writeFileSync(filePath, JSON.stringify(packet, null, 2) + "\n", { encoding: "utf8", mode: 384 });
+  return packet;
+}
+function issueTitle(sentence) {
+  const line = sentence.replace(/\s+/g, " ").trim();
+  const clipped = line.length > 72 ? line.slice(0, 69) + "..." : line;
+  return "Dogfood: " + (clipped || "problem while testing");
+}
+function issueBody(packet, sentence) {
+  const what = sentence.replace(/\s+/g, " ").trim().slice(0, 2e3) || "No description.";
+  const lines = [
+    "## What happened",
+    "",
+    what,
+    "",
+    "## Environment",
+    ""
+  ];
+  if (!packet) {
+    lines.push("No recent check was recorded.", "");
+    return lines.join("\n");
+  }
+  lines.push(
+    "- Extension: " + (packet.extensionVersion || "unknown"),
+    "- Editor: " + [packet.editor, packet.editorVersion].filter(Boolean).join(" "),
+    "- OS: " + (packet.os || "unknown"),
+    "",
+    "## Settings",
+    ""
+  );
+  const settings = packet.settings;
+  const settingLines = [
+    ["enabled", settings.enabled],
+    ["mode", settings.mode],
+    ["provider", settings.provider],
+    ["model", settings.model || "(default)"],
+    ["gradingMode", settings.gradingMode],
+    ["charThreshold", settings.charThreshold],
+    ["minAnswerLength", settings.minAnswerLength],
+    ["nonCriticalPassFraction", settings.nonCriticalPassFraction],
+    ["walkthroughFileThreshold", settings.walkthroughFileThreshold],
+    ["walkthroughLineThreshold", settings.walkthroughLineThreshold],
+    ["maxFollowups", settings.maxFollowups],
+    ["agentPause", settings.agentPause],
+    ["checkPreset", settings.checkPreset]
+  ];
+  for (const [key2, value] of settingLines) {
+    lines.push("- " + key2 + ": " + String(value));
+  }
+  lines.push("", "## Recent checks", "");
+  if (packet.events.length === 0) {
+    lines.push("No recent check was recorded.");
+  } else {
+    for (const event of packet.events) {
+      const when = Number.isFinite(event.timestamp) ? new Date(event.timestamp).toISOString() : "unknown time";
+      const tags = event.conceptTags.length > 0 ? event.conceptTags.join(", ") : "no tags";
+      const where = event.filePath ?? "(no path)";
+      lines.push("- " + [when, event.source, event.outcome, event.language || "unknown language", where, tags].join(" \xB7 "));
+    }
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+function ghIssueArgs(opts) {
+  const args = ["issue", "create", "--repo", DOGFOOD_REPO, "--title", opts.title, "--body-file", "-"];
+  if (opts.label) {
+    args.push("--label", DOGFOOD_LABEL);
+  }
+  return args;
+}
+function shouldRetryWithoutLabel(stderr) {
+  return /label/i.test(stderr) && /not found|does not exist|could not add|unknown label/i.test(stderr);
+}
+function needsBrowserIssue(stderr, missing) {
+  if (missing) {
+    return true;
+  }
+  return /gh auth login|authentication required|HTTP 401|not logged in/i.test(stderr);
+}
+
+// src/quiz.ts
 var missingApiKeyHintShown = false;
+function noteDogfood(context, event) {
+  try {
+    const version3 = typeof context?.extension.packageJSON.version === "string" ? context.extension.packageJSON.version : "unknown";
+    const roots = (vscode7.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
+    recordDogfoodCheck(
+      dogfoodFilePath(resolveGuardHome(process.env.COMPREHENSION_GUARD_HOME, os2.homedir())),
+      {
+        extensionVersion: version3,
+        editor: vscode7.env.appName,
+        editorVersion: vscode7.version,
+        os: process.platform,
+        settings: readDogfoodSettings(vscode7.workspace.getConfiguration("comprehensionGuard"))
+      },
+      {
+        timestamp: Date.now(),
+        source: event.source ?? "unknown",
+        outcome: event.outcome,
+        language: event.language ?? "",
+        conceptTags: event.conceptTags ?? [],
+        filePath: workspaceRelativePath(event.filePath, roots)
+      }
+    );
+  } catch {
+  }
+}
 function noteDemoQuestion(question) {
   if (process.env.CG_DEMO !== "1")
     return;
@@ -5892,6 +6290,13 @@ async function runComprehensionGateBody(snippet, context, language, meta) {
       lastScoreOverride = void 0;
       lastCriterionResults = void 0;
     }
+    noteDogfood(context, {
+      source: draft.source,
+      outcome,
+      language: draft.language,
+      conceptTags: draft.conceptTags,
+      filePath: draft.filePath
+    });
   };
   if (question.kind === "debug" && !debug) {
     view.showFeedback({ message: "Could not place the buggy code in the editor." });
@@ -6229,6 +6634,13 @@ async function runSession(context, input) {
         topic: input.topic
       };
       await addAttempt(context, record2);
+      noteDogfood(context, {
+        source: record2.source,
+        outcome,
+        language: record2.language,
+        conceptTags: record2.conceptTags,
+        filePath: record2.filePath
+      });
       await logReview(context, {
         eventId: checkId,
         concepts: record2.conceptTags,
@@ -6338,6 +6750,13 @@ async function runSession(context, input) {
       misconceptions: misconception ? [misconception] : []
     };
     await addAttempt(context, record);
+    noteDogfood(context, {
+      source: record.source,
+      outcome: record.outcome ?? (ungraded ? "ungraded" : passed ? "pass" : "fail"),
+      language: record.language,
+      conceptTags: record.conceptTags,
+      filePath: record.filePath
+    });
     const masteryAfter = ungraded ? void 0 : await rememberCheck(context, record);
     const answer = question.kind === "multiple-choice" ? question.options?.[action.selectedIndex ?? -1] ?? "" : question.kind === "ordering" ? (action.order ?? []).map((i) => question.items?.[i] ?? String(i)).join(" \u2192 ") : action.answer ?? "";
     await logReview(context, {
@@ -6525,6 +6944,13 @@ async function fallbackGate(snippet, language, extensionUri, existing, pending, 
       studentAnswer: answer,
       feedback,
       askedForExplanation: outcome === "explained"
+    });
+    noteDogfood(context, {
+      source: meta?.source,
+      outcome,
+      language,
+      conceptTags: [],
+      filePath: meta?.filePath
     });
   };
   view.showQuestion({
@@ -6753,10 +7179,10 @@ async function performPaste() {
 
 // src/agentGuard.ts
 var crypto2 = __toESM(require("crypto"));
-var fs6 = __toESM(require("fs"));
+var fs7 = __toESM(require("fs"));
 var http = __toESM(require("http"));
-var os = __toESM(require("os"));
-var path7 = __toESM(require("path"));
+var os3 = __toESM(require("os"));
+var path8 = __toESM(require("path"));
 var import_child_process2 = require("child_process");
 var vscode13 = __toESM(require("vscode"));
 
@@ -8539,16 +8965,16 @@ function buildProjectMap(files) {
   const paths = files.map((file) => file.path.replace(/\\/g, "/"));
   const imports = /* @__PURE__ */ new Map();
   for (const file of files) {
-    const path9 = file.path.replace(/\\/g, "/");
+    const path10 = file.path.replace(/\\/g, "/");
     const specs = parseImports(file.text);
     imports.set(
-      path9,
-      specs.map((spec) => resolveImport(spec, path9, paths)).filter((item) => Boolean(item))
+      path10,
+      specs.map((spec) => resolveImport(spec, path10, paths)).filter((item) => Boolean(item))
     );
   }
   const inbound = /* @__PURE__ */ new Map();
-  for (const path9 of paths) {
-    inbound.set(path9, 0);
+  for (const path10 of paths) {
+    inbound.set(path10, 0);
   }
   for (const targets of imports.values()) {
     for (const target of targets) {
@@ -8556,14 +8982,14 @@ function buildProjectMap(files) {
     }
   }
   return files.map((file) => {
-    const path9 = file.path.replace(/\\/g, "/");
-    const outgoing = imports.get(path9) ?? [];
-    const centrality = (inbound.get(path9) ?? 0) + outgoing.length;
+    const path10 = file.path.replace(/\\/g, "/");
+    const outgoing = imports.get(path10) ?? [];
+    const centrality = (inbound.get(path10) ?? 0) + outgoing.length;
     const complexity = complexityOf(file.text);
-    const boilerplate = BOILERPLATE.test(path9);
-    const core = !boilerplate && (centrality > 0 || complexity >= 2 || /(^|\/)(app|main|index)\./.test(path9));
+    const boilerplate = BOILERPLATE.test(path10);
+    const core = !boilerplate && (centrality > 0 || complexity >= 2 || /(^|\/)(app|main|index)\./.test(path10));
     return {
-      path: path9,
+      path: path10,
       core,
       reason: boilerplate ? "config, markup, or generated" : core ? "application logic" : "no connections and little logic",
       centrality,
@@ -8579,14 +9005,14 @@ init_sync();
 
 // src/memory/rag.ts
 var import_crypto2 = require("crypto");
-var fs5 = __toESM(require("fs"));
+var fs6 = __toESM(require("fs"));
 var import_os2 = require("os");
-var path6 = __toESM(require("path"));
+var path7 = __toESM(require("path"));
 var vscode10 = __toESM(require("vscode"));
 
 // src/memory/codeIndex.ts
-var fs4 = __toESM(require("fs"));
-var path5 = __toESM(require("path"));
+var fs5 = __toESM(require("fs"));
+var path6 = __toESM(require("path"));
 
 // src/memory/vectors.ts
 var DIMS = 64;
@@ -8622,12 +9048,12 @@ function cosine(a, b) {
 
 // src/memory/codeIndex.ts
 function sharedRagPath(dataDir2, projectId) {
-  return path5.join(dataDir2, "rag", projectId.replace(/[^a-f0-9]/gi, "") + ".json");
+  return path6.join(dataDir2, "rag", projectId.replace(/[^a-f0-9]/gi, "") + ".json");
 }
 function writeSharedRag(dataDir2, index) {
   const file = sharedRagPath(dataDir2, index.projectId);
-  fs4.mkdirSync(path5.dirname(file), { recursive: true });
-  fs4.writeFileSync(file, JSON.stringify(index));
+  fs5.mkdirSync(path6.dirname(file), { recursive: true });
+  fs5.writeFileSync(file, JSON.stringify(index));
 }
 
 // src/memory/symbols.ts
@@ -8641,7 +9067,7 @@ var PATTERNS = [
   { kind: "function", re: /^\s*func\s+([A-Za-z_][\w]*)\s*\(/ },
   { kind: "function", re: /^\s*fn\s+([A-Za-z_][\w]*)\s*\(/ }
 ];
-function extractSymbols(path9, source) {
+function extractSymbols(path10, source) {
   const lines = source.split(/\r?\n/);
   const found = [];
   const seen = /* @__PURE__ */ new Set();
@@ -8662,7 +9088,7 @@ function extractSymbols(path9, source) {
       }
       seen.add(key2);
       found.push({
-        path: path9,
+        path: path10,
         name,
         kind: pattern.kind,
         line: i + 1,
@@ -8673,13 +9099,13 @@ function extractSymbols(path9, source) {
   }
   return found;
 }
-function chunkSource(path9, source) {
-  const symbols = extractSymbols(path9, source).filter((s) => s.kind !== "class");
+function chunkSource(path10, source) {
+  const symbols = extractSymbols(path10, source).filter((s) => s.kind !== "class");
   const lines = source.split(/\r?\n/);
   if (symbols.length === 0) {
     return [{
-      path: path9,
-      name: path9,
+      path: path10,
+      name: path10,
       startLine: 1,
       text: lines.slice(0, 80).join("\n")
     }];
@@ -8689,7 +9115,7 @@ function chunkSource(path9, source) {
     const start = symbols[i].line - 1;
     const end = i + 1 < symbols.length ? symbols[i + 1].line - 1 : Math.min(lines.length, start + 80);
     chunks.push({
-      path: path9,
+      path: path10,
       name: symbols[i].name,
       startLine: symbols[i].line,
       text: lines.slice(start, end).join("\n").slice(0, 4e3)
@@ -8717,14 +9143,14 @@ function repoKey() {
   return folder.replace(/[^a-z0-9]+/gi, "_").slice(-80);
 }
 function indexPath(context) {
-  return path6.join(context.globalStorageUri.fsPath, "rag-" + repoKey() + ".json");
+  return path7.join(context.globalStorageUri.fsPath, "rag-" + repoKey() + ".json");
 }
 function mapPath(context) {
-  return path6.join(context.globalStorageUri.fsPath, "repo-map-" + repoKey() + ".json");
+  return path7.join(context.globalStorageUri.fsPath, "repo-map-" + repoKey() + ".json");
 }
 function readIndex(context) {
   try {
-    const raw = fs5.readFileSync(indexPath(context), "utf8");
+    const raw = fs6.readFileSync(indexPath(context), "utf8");
     const parsed = JSON.parse(raw);
     if (parsed && Array.isArray(parsed.chunks)) {
       return parsed;
@@ -8734,7 +9160,7 @@ function readIndex(context) {
   return { repoKey: repoKey(), updatedAt: 0, chunks: [] };
 }
 function dataDir() {
-  return process.env.DRAWBRIDGE_DATA_DIR ?? path6.join((0, import_os2.homedir)(), ".drawbridge");
+  return process.env.DRAWBRIDGE_DATA_DIR ?? path7.join((0, import_os2.homedir)(), ".drawbridge");
 }
 function projectIdFor(filePath) {
   const file = filePath ? vscode10.Uri.file(filePath) : void 0;
@@ -8742,28 +9168,28 @@ function projectIdFor(filePath) {
   return (0, import_crypto2.createHash)("sha256").update(folder?.uri.toString() ?? "unassigned").digest("hex");
 }
 function writeIndex(context, index, filePath) {
-  fs5.mkdirSync(context.globalStorageUri.fsPath, { recursive: true });
-  fs5.writeFileSync(indexPath(context), JSON.stringify(index));
+  fs6.mkdirSync(context.globalStorageUri.fsPath, { recursive: true });
+  fs6.writeFileSync(indexPath(context), JSON.stringify(index));
   writeSharedRag(dataDir(), { projectId: projectIdFor(filePath), updatedAt: index.updatedAt, chunks: index.chunks });
 }
 function deleteCodeIndex(context) {
   for (const file of [indexPath(context), mapPath(context)]) {
     try {
-      fs5.unlinkSync(file);
+      fs6.unlinkSync(file);
     } catch {
     }
   }
 }
 function indexFile(context, filePath, source) {
   const index = readIndex(context);
-  const relative3 = relativePath(filePath);
-  index.chunks = index.chunks.filter((chunk) => chunk.path !== relative3);
-  for (const chunk of chunkSource(relative3, source)) {
+  const relative4 = relativePath(filePath);
+  index.chunks = index.chunks.filter((chunk) => chunk.path !== relative4);
+  for (const chunk of chunkSource(relative4, source)) {
     index.chunks.push({ ...chunk, vector: embed(chunk.text) });
   }
   index.updatedAt = Date.now();
   writeIndex(context, index, filePath);
-  return index.chunks.filter((chunk) => chunk.path === relative3).length;
+  return index.chunks.filter((chunk) => chunk.path === relative4).length;
 }
 async function indexWorkspace(context) {
   const files = await vscode10.workspace.findFiles(
@@ -8773,17 +9199,17 @@ async function indexWorkspace(context) {
   );
   const index = { repoKey: repoKey(), updatedAt: Date.now(), chunks: [] };
   for (const file of files) {
-    if (!SOURCE_EXT.has(path6.extname(file.fsPath))) {
+    if (!SOURCE_EXT.has(path7.extname(file.fsPath))) {
       continue;
     }
     let source = "";
     try {
-      source = fs5.readFileSync(file.fsPath, "utf8");
+      source = fs6.readFileSync(file.fsPath, "utf8");
     } catch {
       continue;
     }
-    const relative3 = relativePath(file.fsPath);
-    for (const chunk of chunkSource(relative3, source)) {
+    const relative4 = relativePath(file.fsPath);
+    for (const chunk of chunkSource(relative4, source)) {
       index.chunks.push({ ...chunk, vector: embed(chunk.text) });
     }
   }
@@ -8791,12 +9217,12 @@ async function indexWorkspace(context) {
   const symbols = [];
   for (const file of files) {
     try {
-      symbols.push(...extractSymbols(relativePath(file.fsPath), fs5.readFileSync(file.fsPath, "utf8")));
+      symbols.push(...extractSymbols(relativePath(file.fsPath), fs6.readFileSync(file.fsPath, "utf8")));
     } catch {
     }
   }
-  fs5.mkdirSync(context.globalStorageUri.fsPath, { recursive: true });
-  fs5.writeFileSync(mapPath(context), JSON.stringify({ updatedAt: Date.now(), symbols }));
+  fs6.mkdirSync(context.globalStorageUri.fsPath, { recursive: true });
+  fs6.writeFileSync(mapPath(context), JSON.stringify({ updatedAt: Date.now(), symbols }));
   return index.chunks.length;
 }
 function searchCode(context, query, limit = 5) {
@@ -8811,7 +9237,7 @@ function searchCode(context, query, limit = 5) {
 function relativePath(filePath) {
   const folder = vscode10.workspace.workspaceFolders?.[0]?.uri.fsPath;
   if (folder && filePath.startsWith(folder)) {
-    return path6.relative(folder, filePath).replace(/\\/g, "/");
+    return path7.relative(folder, filePath).replace(/\\/g, "/");
   }
   return filePath.replace(/\\/g, "/");
 }
@@ -9219,7 +9645,7 @@ var REVIEW_SETTLE_MS = 1200;
 var activeContext;
 function registerAgentGuard(context) {
   activeContext = context;
-  const home = resolveGuardHome(process.env.COMPREHENSION_GUARD_HOME, os.homedir());
+  const home = resolveGuardHome(process.env.COMPREHENSION_GUARD_HOME, os3.homedir());
   const queue = [];
   const pending = /* @__PURE__ */ new Map();
   let flushTimer;
@@ -9405,14 +9831,20 @@ function registerAgentGuard(context) {
     if (!isEnabled() || !acceptIncoming(body)) {
       return;
     }
+    if (!hookTargetsWorkspace(body, workspaceRoots())) {
+      return;
+    }
     if (!readAgentPause()) {
       onHook(body);
       return;
     }
     collectReview(body);
   };
-  const transport = startTransport(home, acceptHook, async () => {
+  const transport = startTransport(home, acceptHook, async (body) => {
     if (!readAgentPause() || !isEnabled()) {
+      return continueWire();
+    }
+    if (!hookTargetsWorkspace(body, workspaceRoots())) {
       return continueWire();
     }
     if (reviewActive || state.processing) {
@@ -9499,6 +9931,7 @@ function registerAgentGuard(context) {
       void installAgentHooks(context, home);
     })
   );
+  void offerHookSetup(context, home);
   context.subscriptions.push({
     dispose: () => {
       if (flushTimer) {
@@ -9514,24 +9947,29 @@ function registerAgentGuard(context) {
   });
   void offerHeldEdits(home, enqueue2);
 }
+function workspaceRoots() {
+  return (vscode13.workspace.workspaceFolders ?? []).map(
+    (folder) => folder.uri.scheme === "file" ? folder.uri.fsPath : ""
+  ).filter((root) => root.length > 0);
+}
 function heldPath(home, filePath) {
-  return path7.join(guardDirectory(home), "held", snapshotFileName(filePath) + ".json");
+  return path8.join(guardDirectory(home), "held", snapshotFileName(filePath) + ".json");
 }
 var heldKeys = /* @__PURE__ */ new Set();
 async function persistHeld(home, edit) {
   const file = heldPath(home, edit.filePath);
-  await fs6.promises.mkdir(path7.dirname(file), { recursive: true });
-  await fs6.promises.writeFile(file, JSON.stringify(edit), "utf8");
+  await fs7.promises.mkdir(path8.dirname(file), { recursive: true });
+  await fs7.promises.writeFile(file, JSON.stringify(edit), "utf8");
   heldKeys.add(normPath(edit.filePath) + "\0" + quizSnippet(edit.snippet));
 }
 async function clearHeld(home, filePath) {
-  await fs6.promises.rm(heldPath(home, filePath), { force: true });
+  await fs7.promises.rm(heldPath(home, filePath), { force: true });
 }
 async function offerHeldEdits(home, enqueue2) {
-  const dir = path7.join(guardDirectory(home), "held");
+  const dir = path8.join(guardDirectory(home), "held");
   let names = [];
   try {
-    names = await fs6.promises.readdir(dir);
+    names = await fs7.promises.readdir(dir);
   } catch {
     return;
   }
@@ -9541,7 +9979,7 @@ async function offerHeldEdits(home, enqueue2) {
       continue;
     }
     try {
-      const raw = await fs6.promises.readFile(path7.join(dir, name), "utf8");
+      const raw = await fs7.promises.readFile(path8.join(dir, name), "utf8");
       const edit = JSON.parse(raw);
       if (edit && typeof edit.filePath === "string" && typeof edit.snippet === "string") {
         edits.push(edit);
@@ -9625,7 +10063,7 @@ function observeDocument(event, pending, scheduleFlush) {
   }
   let onDisk = "";
   try {
-    onDisk = fs6.readFileSync(fsPath, "utf8");
+    onDisk = fs7.readFileSync(fsPath, "utf8");
   } catch {
     noteAccepted(fsPath, current);
     return;
@@ -9931,8 +10369,8 @@ async function applyHeldEdit(edit) {
     return true;
   }
   if (edit.created || previous === "") {
-    await fs6.promises.mkdir(path7.dirname(edit.filePath), { recursive: true });
-    await fs6.promises.writeFile(edit.filePath, next, "utf8");
+    await fs7.promises.mkdir(path8.dirname(edit.filePath), { recursive: true });
+    await fs7.promises.writeFile(edit.filePath, next, "utf8");
     if (open) {
       await replaceDocument(open, next);
     }
@@ -9978,7 +10416,7 @@ async function revertEdit(edit) {
     return false;
   }
   try {
-    await fs6.promises.writeFile(edit.filePath, fromDisk, "utf8");
+    await fs7.promises.writeFile(edit.filePath, fromDisk, "utf8");
   } catch {
     return false;
   }
@@ -9987,8 +10425,8 @@ async function revertEdit(edit) {
 }
 async function writeBack(fsPath, next, _expected) {
   try {
-    await fs6.promises.mkdir(path7.dirname(fsPath), { recursive: true });
-    await fs6.promises.writeFile(fsPath, next, "utf8");
+    await fs7.promises.mkdir(path8.dirname(fsPath), { recursive: true });
+    await fs7.promises.writeFile(fsPath, next, "utf8");
   } catch {
     return false;
   }
@@ -10008,11 +10446,26 @@ async function replaceDocument(doc, text) {
   edit.replace(doc.uri, full, text);
   return vscode13.workspace.applyEdit(edit);
 }
+async function offerHookSetup(context, home) {
+  const claude = readConfig(path8.join(home, ".claude", "settings.json"));
+  const dir = guardDirectory(home);
+  const scriptsPresent = fs7.existsSync(path8.join(dir, "notify.js")) && fs7.existsSync(path8.join(dir, "pause.js"));
+  if (claude.kind === "ok" && claudeHooksConfigured(claude.value) && scriptsPresent) {
+    return;
+  }
+  const choice = await vscode13.window.showInformationMessage(
+    "Comprehension Guard: agent hooks are not installed, so Claude Code edits will not raise a quiz. Progress tracking connects on its own when the DrawBridge desktop app is running.",
+    "Install hooks"
+  );
+  if (choice === "Install hooks") {
+    await installAgentHooks(context, home);
+  }
+}
 async function installAgentHooks(context, home) {
-  const sourcePath = path7.join(context.extensionPath, "hook", "notify.js");
+  const sourcePath = path8.join(context.extensionPath, "hook", "notify.js");
   let scriptSource;
   try {
-    scriptSource = await fs6.promises.readFile(sourcePath, "utf8");
+    scriptSource = await fs7.promises.readFile(sourcePath, "utf8");
   } catch {
     void vscode13.window.showErrorMessage(
       "Comprehension Guard: notifier script is missing from the extension install."
@@ -10021,10 +10474,21 @@ async function installAgentHooks(context, home) {
   }
   let pauseSource;
   try {
-    pauseSource = await fs6.promises.readFile(path7.join(context.extensionPath, "hook", "pause.js"), "utf8");
+    pauseSource = await fs7.promises.readFile(path8.join(context.extensionPath, "hook", "pause.js"), "utf8");
   } catch {
     void vscode13.window.showWarningMessage(
       "Comprehension Guard: pause script is missing from the extension install. Agent pause was not installed."
+    );
+  }
+  let skillSource;
+  try {
+    skillSource = await fs7.promises.readFile(
+      path8.join(context.extensionPath, "hook", "drawbridge-dogfood", "SKILL.md"),
+      "utf8"
+    );
+  } catch {
+    void vscode13.window.showWarningMessage(
+      "Comprehension Guard: dogfood skill is missing from the extension install. It was not installed."
     );
   }
   const nodePath = resolveNodeBinary();
@@ -10033,18 +10497,19 @@ async function installAgentHooks(context, home) {
     nodePath,
     scriptSource,
     pauseSource,
-    claude: readConfig(path7.join(home, ".claude", "settings.json")),
-    codex: readConfig(path7.join(home, ".codex", "hooks.json")),
-    cursor: readConfig(path7.join(home, ".cursor", "hooks.json")),
-    gemini: readConfig(path7.join(home, ".gemini", "settings.json")),
-    copilot: readConfig(path7.join(home, ".copilot", "hooks", "comprehension-guard.json")),
-    droid: readConfig(path7.join(home, ".factory", "hooks.json")),
-    goose: readConfig(path7.join(home, ".agents", "plugins", "comprehension-guard", "hooks", "hooks.json")),
-    antigravity: readConfig(path7.join(home, ".gemini", "config", "hooks.json"))
+    skillSource,
+    claude: readConfig(path8.join(home, ".claude", "settings.json")),
+    codex: readConfig(path8.join(home, ".codex", "hooks.json")),
+    cursor: readConfig(path8.join(home, ".cursor", "hooks.json")),
+    gemini: readConfig(path8.join(home, ".gemini", "settings.json")),
+    copilot: readConfig(path8.join(home, ".copilot", "hooks", "comprehension-guard.json")),
+    droid: readConfig(path8.join(home, ".factory", "hooks.json")),
+    goose: readConfig(path8.join(home, ".agents", "plugins", "comprehension-guard", "hooks", "hooks.json")),
+    antigravity: readConfig(path8.join(home, ".gemini", "config", "hooks.json"))
   });
   for (const write of plan.writes) {
-    await fs6.promises.mkdir(path7.dirname(write.path), { recursive: true });
-    await fs6.promises.writeFile(write.path, write.contents, { mode: 384 });
+    await fs7.promises.mkdir(path8.dirname(write.path), { recursive: true });
+    await fs7.promises.writeFile(write.path, write.contents, { mode: 384 });
   }
   const parts = [];
   if (plan.installed.length > 0) {
@@ -10056,6 +10521,9 @@ async function installAgentHooks(context, home) {
   parts.push(
     "Start a new agent session so the hooks load. In Codex, run /hooks and trust the comprehension-guard hook."
   );
+  if (skillSource) {
+    parts.push("The DrawBridge issue skill was installed for Claude, Cursor, and Codex.");
+  }
   if (nodePath === "node") {
     parts.push("Node was not found on PATH; the hook command uses `node` and will fail until it is installed.");
   }
@@ -10069,7 +10537,7 @@ async function installAgentHooks(context, home) {
 function startTransport(home, onEvent, onPause) {
   const dir = guardDirectory(home);
   const token = crypto2.randomBytes(16).toString("hex");
-  const endpointFile = path7.join(dir, "endpoint.json");
+  const endpointFile = path8.join(dir, "endpoint.json");
   const server = http.createServer((req, res) => {
     const pathname = (req.url ?? "").split("?")[0];
     if (req.method !== "POST" || pathname !== "/event" && pathname !== "/pause") {
@@ -10138,18 +10606,18 @@ function startTransport(home, onEvent, onPause) {
     if (!addr || typeof addr === "string") {
       return;
     }
-    fs6.mkdirSync(dir, { recursive: true });
-    fs6.writeFileSync(
+    fs7.mkdirSync(dir, { recursive: true });
+    fs7.writeFileSync(
       endpointFile,
       JSON.stringify({ port: addr.port, token, pid: process.pid }) + "\n",
       { mode: 384 }
     );
   });
-  const inbox = path7.join(dir, "inbox");
+  const inbox = path8.join(dir, "inbox");
   const poll = setInterval(() => {
     let names = [];
     try {
-      names = fs6.readdirSync(inbox);
+      names = fs7.readdirSync(inbox);
     } catch {
       return;
     }
@@ -10158,11 +10626,11 @@ function startTransport(home, onEvent, onPause) {
       if (!name.endsWith(".json")) {
         continue;
       }
-      const full = path7.join(inbox, name);
+      const full = path8.join(inbox, name);
       let raw;
       try {
-        raw = fs6.readFileSync(full, "utf8");
-        fs6.unlinkSync(full);
+        raw = fs7.readFileSync(full, "utf8");
+        fs7.unlinkSync(full);
       } catch {
         continue;
       }
@@ -10177,9 +10645,9 @@ function startTransport(home, onEvent, onPause) {
       clearInterval(poll);
       server.close();
       try {
-        const current = JSON.parse(fs6.readFileSync(endpointFile, "utf8"));
+        const current = JSON.parse(fs7.readFileSync(endpointFile, "utf8"));
         if (current.pid === process.pid && current.token === token) {
-          fs6.unlinkSync(endpointFile);
+          fs7.unlinkSync(endpointFile);
         }
       } catch {
       }
@@ -10237,7 +10705,7 @@ function topicOf(chunk) {
   return unit2 || void 0;
 }
 function languageFromPath(filePath) {
-  const ext = path7.extname(filePath).toLowerCase();
+  const ext = path8.extname(filePath).toLowerCase();
   const names = {
     ".js": "javascript",
     ".jsx": "javascriptreact",
@@ -10269,7 +10737,7 @@ function acceptIncoming(body) {
 function readConfig(filePath) {
   let text;
   try {
-    text = fs6.readFileSync(filePath, "utf8");
+    text = fs7.readFileSync(filePath, "utf8");
   } catch (err) {
     const code = err.code;
     if (code === "ENOENT") {
@@ -10289,15 +10757,15 @@ function readConfig(filePath) {
 }
 function readOptional(fsPath) {
   try {
-    return fs6.readFileSync(fsPath, "utf8");
+    return fs7.readFileSync(fsPath, "utf8");
   } catch {
     return void 0;
   }
 }
 function readSnapshot(home, absPath) {
   try {
-    return fs6.readFileSync(
-      path7.join(guardDirectory(home), "snapshots", snapshotFileName(absPath)),
+    return fs7.readFileSync(
+      path8.join(guardDirectory(home), "snapshots", snapshotFileName(absPath)),
       "utf8"
     );
   } catch {
@@ -10306,7 +10774,7 @@ function readSnapshot(home, absPath) {
 }
 async function readText(fsPath) {
   try {
-    return await fs6.promises.readFile(fsPath, "utf8");
+    return await fs7.promises.readFile(fsPath, "utf8");
   } catch {
     return void 0;
   }
@@ -10456,10 +10924,127 @@ function parseRecallTopic(value) {
 // src/extension.ts
 init_scheduler();
 init_sync();
+
+// src/dogfoodReport.ts
+var import_node_child_process = require("node:child_process");
+var os4 = __toESM(require("node:os"));
+var vscode15 = __toESM(require("vscode"));
+function liveSnapshot(context) {
+  const version3 = typeof context.extension.packageJSON.version === "string" ? context.extension.packageJSON.version : "unknown";
+  return {
+    extensionVersion: version3,
+    editor: vscode15.env.appName,
+    editorVersion: vscode15.version,
+    os: process.platform,
+    settings: readDogfoodSettings(vscode15.workspace.getConfiguration("comprehensionGuard"))
+  };
+}
+function runGh(args, body) {
+  return new Promise((resolve2) => {
+    let settled = false;
+    let timer;
+    const finish = (result) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
+      resolve2(result);
+    };
+    let child;
+    try {
+      child = (0, import_node_child_process.spawn)("gh", args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    } catch {
+      resolve2({ code: 1, stdout: "", stderr: "", missing: true });
+      return;
+    }
+    const stdout = [];
+    const stderr = [];
+    let missing = false;
+    timer = setTimeout(() => {
+      child.kill();
+      finish({ code: 1, stdout: Buffer.concat(stdout).toString("utf8"), stderr: "timed out", missing: false });
+    }, 2e4);
+    child.on("error", (err) => {
+      missing = err.code === "ENOENT";
+      finish({ code: 1, stdout: "", stderr: err.message, missing });
+    });
+    child.stdout?.on("data", (chunk) => stdout.push(chunk));
+    child.stderr?.on("data", (chunk) => stderr.push(chunk));
+    child.on("close", (code) => {
+      finish({
+        code: code ?? 1,
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: Buffer.concat(stderr).toString("utf8"),
+        missing
+      });
+    });
+    child.stdin?.write(body);
+    child.stdin?.end();
+  });
+}
+async function openInBrowser(title, body) {
+  await vscode15.env.clipboard.writeText(body);
+  const url = "https://github.com/" + DOGFOOD_REPO + "/issues/new?title=" + encodeURIComponent(title);
+  await vscode15.env.openExternal(vscode15.Uri.parse(url));
+  void vscode15.window.showInformationMessage(
+    "Comprehension Guard: copied the report and opened GitHub. gh is not ready to file the issue."
+  );
+}
+function registerDogfoodReport(context) {
+  context.subscriptions.push(vscode15.commands.registerCommand("comprehensionGuard.reportProblem", async () => {
+    const sentence = await vscode15.window.showInputBox({
+      prompt: "What went wrong?",
+      placeHolder: "One sentence. Leave out source code.",
+      ignoreFocusOut: true
+    });
+    if (!sentence || !sentence.trim()) {
+      return;
+    }
+    const live = liveSnapshot(context);
+    const filePath = dogfoodFilePath(resolveGuardHome(process.env.COMPREHENSION_GUARD_HOME, os4.homedir()));
+    const saved = loadDogfoodPacket(filePath, live);
+    const packet = saved ?? { ...live, events: [] };
+    const title = issueTitle(sentence);
+    const body = issueBody(packet, sentence);
+    const choice = await vscode15.window.showInformationMessage(
+      title,
+      { modal: true, detail: body },
+      "File on GitHub"
+    );
+    if (choice !== "File on GitHub") {
+      return;
+    }
+    let result = await runGh(ghIssueArgs({ title, label: true }), body);
+    if (result.missing || needsBrowserIssue(result.stderr, result.missing)) {
+      await openInBrowser(title, body);
+      return;
+    }
+    if (result.code !== 0 && shouldRetryWithoutLabel(result.stderr)) {
+      result = await runGh(ghIssueArgs({ title, label: false }), body);
+      if (result.code === 0) {
+        void vscode15.window.showInformationMessage(
+          "Comprehension Guard: filed without the dogfood label because that label is missing. " + result.stdout.trim()
+        );
+        return;
+      }
+    }
+    if (result.code !== 0) {
+      const reason = (result.stderr.trim() || "gh exited " + result.code).slice(0, 240);
+      void vscode15.window.showWarningMessage("Comprehension Guard: could not file the issue. " + reason);
+      return;
+    }
+    void vscode15.window.showInformationMessage("Comprehension Guard: issue filed. " + result.stdout.trim());
+  }));
+}
+
+// src/extension.ts
 init_service();
 var statusBarItem;
 function activate(context) {
-  const output = vscode15.window.createOutputChannel("Comprehension Guard");
+  const output = vscode16.window.createOutputChannel("Comprehension Guard");
   context.subscriptions.push(output);
   setLogSink((line) => output.appendLine(line));
   registerDashboardSync(context);
@@ -10468,7 +11053,7 @@ function activate(context) {
     void refreshLicense(context);
   }, 6 * 60 * 60 * 1e3);
   context.subscriptions.push({ dispose: () => clearInterval(licenseTimer) });
-  context.subscriptions.push(vscode15.window.registerUriHandler({
+  context.subscriptions.push(vscode16.window.registerUriHandler({
     handleUri(uri) {
       if (uri.path.replace(/^\//, "") !== "recall")
         return;
@@ -10478,8 +11063,8 @@ function activate(context) {
       void startRecall(context, topic);
     }
   }));
-  statusBarItem = vscode15.window.createStatusBarItem(
-    vscode15.StatusBarAlignment.Right,
+  statusBarItem = vscode16.window.createStatusBarItem(
+    vscode16.StatusBarAlignment.Right,
     100
   );
   statusBarItem.command = "comprehensionGuard.toggle";
@@ -10489,58 +11074,59 @@ function activate(context) {
   registerPasteGuard(context);
   registerAgentGuard(context);
   registerEditGuard(context);
+  registerDogfoodReport(context);
   warmParsers();
   void resumeWalkthrough(context);
   void offerLoginRecall(context);
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.toggle", async () => {
-      const config = vscode15.workspace.getConfiguration("comprehensionGuard");
+    vscode16.commands.registerCommand("comprehensionGuard.toggle", async () => {
+      const config = vscode16.workspace.getConfiguration("comprehensionGuard");
       const next = !config.get("enabled", true);
       await config.update(
         "enabled",
         next,
-        vscode15.ConfigurationTarget.Global
+        vscode16.ConfigurationTarget.Global
       );
       if (!next) {
         setBypassArmed(false);
       }
       updateStatusBar();
-      vscode15.window.setStatusBarMessage(
+      vscode16.window.setStatusBarMessage(
         `Comprehension Guard ${next ? "enabled" : "disabled"}.`,
         3e3
       );
     })
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.blockCopy", () => {
-      vscode15.window.setStatusBarMessage(
+    vscode16.commands.registerCommand("comprehensionGuard.blockCopy", () => {
+      vscode16.window.setStatusBarMessage(
         "Comprehension Guard: copying and cutting are locked while this code is being checked.",
         2500
       );
     })
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.bypassNext", () => {
+    vscode16.commands.registerCommand("comprehensionGuard.bypassNext", () => {
       if (requestQuizBypass()) {
-        vscode15.window.setStatusBarMessage(
+        vscode16.window.setStatusBarMessage(
           "Comprehension Guard: quiz bypassed. The code stays.",
           4e3
         );
         return;
       }
       setBypassArmed(true);
-      vscode15.window.setStatusBarMessage(
+      vscode16.window.setStatusBarMessage(
         "Comprehension Guard: next insertion will be allowed without a check.",
         4e3
       );
     })
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand(
+    vscode16.commands.registerCommand(
       "comprehensionGuard.setApiKey",
       async () => {
         const provider = getProvider();
-        const key2 = await vscode15.window.showInputBox({
+        const key2 = await vscode16.window.showInputBox({
           title: "Comprehension Guard API Key",
           prompt: "API key for " + provider,
           password: true,
@@ -10550,25 +11136,25 @@ function activate(context) {
           return;
         }
         await setApiKey(context, provider, key2.trim());
-        vscode15.window.showInformationMessage(
+        vscode16.window.showInformationMessage(
           "Comprehension Guard: API key saved for " + provider + "."
         );
       }
     )
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand(
+    vscode16.commands.registerCommand(
       "comprehensionGuard.clearApiKey",
       async () => {
         await clearApiKey(context, getProvider());
-        vscode15.window.showInformationMessage(
+        vscode16.window.showInformationMessage(
           "Comprehension Guard: API key cleared for " + getProvider() + "."
         );
       }
     )
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.showStats", () => {
+    vscode16.commands.registerCommand("comprehensionGuard.showStats", () => {
       const stats = getStats(context);
       output.clear();
       output.appendLine("Comprehension Guard - Learning stats");
@@ -10601,7 +11187,7 @@ function activate(context) {
     })
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.showDueConcepts", () => {
+    vscode16.commands.registerCommand("comprehensionGuard.showDueConcepts", () => {
       const now = Date.now();
       const due = dueConcepts(context, now);
       output.clear();
@@ -10619,9 +11205,9 @@ function activate(context) {
     })
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.signIn", async () => {
-      const email = await vscode15.window.showInputBox({ prompt: "Supabase email", ignoreFocusOut: true });
-      const password = await vscode15.window.showInputBox({
+    vscode16.commands.registerCommand("comprehensionGuard.signIn", async () => {
+      const email = await vscode16.window.showInputBox({ prompt: "Supabase email", ignoreFocusOut: true });
+      const password = await vscode16.window.showInputBox({
         prompt: "Supabase password",
         password: true,
         ignoreFocusOut: true
@@ -10631,29 +11217,29 @@ function activate(context) {
       }
       try {
         const userId = await signIn(context, email.trim(), password);
-        vscode15.window.showInformationMessage("Comprehension Guard: signed in (" + userId.slice(0, 8) + ").");
+        vscode16.window.showInformationMessage("Comprehension Guard: signed in (" + userId.slice(0, 8) + ").");
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        vscode15.window.showErrorMessage("Comprehension Guard: " + message);
+        vscode16.window.showErrorMessage("Comprehension Guard: " + message);
       }
     })
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.subscriptionSignIn", () => signInToSubscription(context))
+    vscode16.commands.registerCommand("comprehensionGuard.subscriptionSignIn", () => signInToSubscription(context))
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.manageSubscription", () => manageSubscription())
+    vscode16.commands.registerCommand("comprehensionGuard.manageSubscription", () => manageSubscription())
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.signOut", async () => {
+    vscode16.commands.registerCommand("comprehensionGuard.signOut", async () => {
       await signOut(context);
-      vscode15.window.showInformationMessage("Comprehension Guard: signed out. Local memory stays on this computer.");
+      vscode16.window.showInformationMessage("Comprehension Guard: signed out. Local memory stays on this computer.");
     })
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.setProfile", async () => {
+    vscode16.commands.registerCommand("comprehensionGuard.setProfile", async () => {
       const current = getProfile(context);
-      const examDate = await vscode15.window.showInputBox({
+      const examDate = await vscode16.window.showInputBox({
         prompt: "Exam date (YYYY-MM-DD), or leave blank",
         value: current.examDate ?? "",
         ignoreFocusOut: true
@@ -10661,7 +11247,7 @@ function activate(context) {
       if (examDate === void 0) {
         return;
       }
-      const interviewDate = await vscode15.window.showInputBox({
+      const interviewDate = await vscode16.window.showInputBox({
         prompt: "Interview date (YYYY-MM-DD), or leave blank",
         value: current.interviewDate ?? "",
         ignoreFocusOut: true
@@ -10669,7 +11255,7 @@ function activate(context) {
       if (interviewDate === void 0) {
         return;
       }
-      const preferredLanguage = await vscode15.window.showInputBox({
+      const preferredLanguage = await vscode16.window.showInputBox({
         prompt: "Language you want to answer in, or leave blank",
         value: current.preferredLanguage ?? "",
         ignoreFocusOut: true
@@ -10677,7 +11263,7 @@ function activate(context) {
       if (preferredLanguage === void 0) {
         return;
       }
-      const strictness = await vscode15.window.showQuickPick(
+      const strictness = await vscode16.window.showQuickPick(
         [
           { label: "lenient", description: "Multiple choice on every chunk" },
           { label: "standard", description: "Question type follows the preset and what you already know" },
@@ -10699,29 +11285,29 @@ function activate(context) {
         preferredLanguage: preferredLanguage.trim(),
         strictness: strictness.label
       });
-      vscode15.window.showInformationMessage("Comprehension Guard: profile saved.");
+      vscode16.window.showInformationMessage("Comprehension Guard: profile saved.");
     })
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.indexCodebase", async () => {
+    vscode16.commands.registerCommand("comprehensionGuard.indexCodebase", async () => {
       const count = await indexWorkspace(context);
-      vscode15.window.showInformationMessage("Comprehension Guard: indexed " + count + " code chunks locally.");
+      vscode16.window.showInformationMessage("Comprehension Guard: indexed " + count + " code chunks locally.");
     })
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.deleteCodeIndex", () => {
+    vscode16.commands.registerCommand("comprehensionGuard.deleteCodeIndex", () => {
       deleteCodeIndex(context);
-      vscode15.window.showInformationMessage("Comprehension Guard: local code index deleted.");
+      vscode16.window.showInformationMessage("Comprehension Guard: local code index deleted.");
     })
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.showUnderstandingMap", () => {
+    vscode16.commands.registerCommand("comprehensionGuard.showUnderstandingMap", () => {
       showUnderstandingMapFor(context);
     })
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.buildPrepSet", async () => {
-      const kind = await vscode15.window.showQuickPick(["interview", "exam"], {
+    vscode16.commands.registerCommand("comprehensionGuard.buildPrepSet", async () => {
+      const kind = await vscode16.window.showQuickPick(["interview", "exam"], {
         placeHolder: "Which prep set?"
       });
       if (kind !== "interview" && kind !== "exam") {
@@ -10735,8 +11321,8 @@ function activate(context) {
     })
   );
   context.subscriptions.push(
-    vscode15.commands.registerCommand("comprehensionGuard.searchCodebase", async () => {
-      const query = await vscode15.window.showInputBox({ prompt: "Search your local code index", ignoreFocusOut: true });
+    vscode16.commands.registerCommand("comprehensionGuard.searchCodebase", async () => {
+      const query = await vscode16.window.showInputBox({ prompt: "Search your local code index", ignoreFocusOut: true });
       if (!query) {
         return;
       }
@@ -10755,7 +11341,7 @@ function activate(context) {
     })
   );
   context.subscriptions.push(
-    vscode15.workspace.onDidSaveTextDocument((document) => {
+    vscode16.workspace.onDidSaveTextDocument((document) => {
       if (document.uri.scheme !== "file") {
         return;
       }
@@ -10763,7 +11349,7 @@ function activate(context) {
     })
   );
   context.subscriptions.push(
-    vscode15.workspace.onDidChangeConfiguration((e) => {
+    vscode16.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("comprehensionGuard.enabled")) {
         updateStatusBar();
       }
@@ -10774,28 +11360,28 @@ function activate(context) {
   startInstalledDemo(context);
 }
 function demoMarker(context) {
-  const folder = vscode15.workspace.workspaceFolders?.[0];
+  const folder = vscode16.workspace.workspaceFolders?.[0];
   if (!folder) {
     return void 0;
   }
-  const marker = path8.join(folder.uri.fsPath, ".cg-demo");
-  return fs7.existsSync(marker) ? marker : void 0;
+  const marker = path9.join(folder.uri.fsPath, ".cg-demo");
+  return fs8.existsSync(marker) ? marker : void 0;
 }
 function startInstalledDemo(context) {
   const marker = demoMarker(context);
   if (process.env.CG_DEMO_SIGNIN === "1") {
-    void vscode15.commands.executeCommand("workbench.action.chat.openInSidebar");
+    void vscode16.commands.executeCommand("workbench.action.chat.openInSidebar");
     return;
   }
   if (process.env.CG_DEMO !== "1" && !marker) {
     return;
   }
   if (marker) {
-    fs7.rmSync(marker, { force: true });
+    fs8.rmSync(marker, { force: true });
   }
-  const walk = (0, import_node_module2.createRequire)(__filename)(path8.join(context.extensionPath, "demo", "extension-walkthrough.cjs"));
+  const walk = (0, import_node_module2.createRequire)(__filename)(path9.join(context.extensionPath, "demo", "extension-walkthrough.cjs"));
   void Promise.resolve(walk.run()).finally(() => {
-    void vscode15.commands.executeCommand("workbench.action.closeWindow");
+    void vscode16.commands.executeCommand("workbench.action.closeWindow");
   });
 }
 function updateStatusBar() {
