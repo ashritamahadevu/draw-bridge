@@ -35,11 +35,7 @@ const snapshot: DogfoodSnapshot = {
         model: "gpt",
         gradingMode: "free-text",
         nonCriticalPassFraction: 0.5,
-        mode: "auto",
-        walkthroughFileThreshold: 7,
-        walkthroughLineThreshold: 500,
         maxFollowups: 3,
-        agentPause: true,
         checkPreset: "standard",
       };
       if (Object.prototype.hasOwnProperty.call(known, key)) {
@@ -54,7 +50,7 @@ test("dogfood settings ignore secret configuration keys", () => {
   const encoded = JSON.stringify(snapshot.settings);
   assert.equal(encoded.includes(SECRET), false);
   assert.equal(snapshot.settings.model, "gpt");
-  assert.equal(snapshot.settings.agentPause, true);
+  assert.equal(snapshot.settings.checkPreset, "standard");
   assert.equal(Object.keys(snapshot.settings).includes("supabaseAnonKey"), false);
 });
 

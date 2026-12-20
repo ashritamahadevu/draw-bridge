@@ -3,6 +3,7 @@ import type { AttemptRecord, MisgradeReport } from "./types";
 
 export const STORE_KEY = "comprehensionGuard.attempts";
 export const MISGRADE_KEY = "comprehensionGuard.misgradeReports";
+export const DEFAULT_MISGRADE_REPORT_URL = "https://drawbrdge.com/api/misgrade";
 
 /** Most recent records kept in globalState; older entries are dropped on append. */
 const MAX_ATTEMPTS = 1000;
@@ -83,14 +84,14 @@ export async function saveMisgradeReport(
   const next = [...(Array.isArray(prev) ? prev : []), report].slice(-200);
   await context.globalState.update(MISGRADE_KEY, next);
 
-  const url = vscode.workspace
+  const configured = vscode.workspace
     .getConfiguration("comprehensionGuard")
-    .get<string>("misgradeReportUrl", "")
-    .trim();
+    .get<string>("misgradeReportUrl", DEFAULT_MISGRADE_REPORT_URL);
+  const url = (configured ?? DEFAULT_MISGRADE_REPORT_URL).trim();
   if (!url) {
     return {
       sent: false,
-      detail: "Saved on this computer. Set comprehensionGuard.misgradeReportUrl to send reports to the team.",
+      detail: "Saved on this computer.",
     };
   }
 

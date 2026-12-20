@@ -12,7 +12,7 @@ export type QuizAction =
   | { type: "next_question" };
 
 export type QuizView = {
-  showQuestion(question: GeneratedQuestion): void;
+  showQuestion(question: GeneratedQuestion, progress?: { index: number; total: number }): void;
   showFeedback(opts: {
     message: string;
     missed?: { text: string; evidence?: string }[];
@@ -81,6 +81,8 @@ function getWebviewHtml(
   _language: string,
   nonce: string,
   uris: MediaUris,
+  choosePreset = false,
+  currentPreset = "standard",
 ): string {
   const csp = [
     "default-src 'none'",
@@ -149,7 +151,7 @@ function getWebviewHtml(
       letter-spacing: 0.02em;
       color: #74ab7b;
     }
-    .progress-dots { display: flex; gap: 10px; align-items: center; }
+    .progress-dots { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 
     /* Goblin / explain button */
     .goblin-area {
@@ -1046,8 +1048,7 @@ function getWebviewHtml(
   var currentKind = "free-text";
   var lastAnswer  = "";
   var questionNum = 1;
-  var showQCount  = 0;
-  var TOTAL_DOTS  = 5;
+  var questionTotal = 1;
 
   /* ── Screen management ────────────────────────────────────────────────── */
   var SCREEN_IDS = [
@@ -1072,18 +1073,13 @@ function getWebviewHtml(
   }
 
   /* ── Progress dots ────────────────────────────────────────────────────── */
-  function renderDots(current) {
+  function renderDots(current, total) {
     progressEl.innerHTML = "";
-    var dotSets = [
-      [URI_DOT1, URI_DOT2A, URI_DOT_EMPTY, URI_DOT_EMPTY, URI_DOT_EMPTY],
-      [URI_DOT1, URI_DOT2B, URI_DOT_EMPTY, URI_DOT_EMPTY, URI_DOT_EMPTY],
-      [URI_DOT1, URI_DOT2B, URI_DOT3, URI_DOT_EMPTY, URI_DOT_EMPTY],
-    ];
-    var setIdx = Math.min(current - 1, 2);
-    var dots = dotSets[setIdx];
-    for (var i = 0; i < dots.length; i++) {
+    var count = Math.max(1, total || 1);
+    var at = Math.min(Math.max(1, current || 1), count);
+    for (var i = 1; i <= count; i++) {
       var img = document.createElement("img");
-      img.src = dots[i];
+      img.src = i < at ? URI_DOT1 : i === at ? URI_DOT2A : URI_DOT_EMPTY;
       img.width = 22; img.height = 22;
       img.setAttribute("aria-hidden", "true");
       progressEl.appendChild(img);
@@ -1163,10 +1159,14 @@ function getWebviewHtml(
 
   /* ── Render question (host-driven) ───────────────────────────────────── */
   function renderQuestion(payload) {
-    showQCount++;
-    questionNum = showQCount;
-    qLabelEl.textContent = "Question " + questionNum;
-    renderDots(questionNum);
+    if (typeof payload.progressIndex === "number" && payload.progressIndex > 0) {
+      questionNum = payload.progressIndex;
+    }
+    if (typeof payload.progressTotal === "number" && payload.progressTotal > 0) {
+      questionTotal = payload.progressTotal;
+    }
+    qLabelEl.textContent = "Question " + questionNum + " of " + questionTotal;
+    renderDots(questionNum, questionTotal);
     validationMsgEl.textContent = "";
     setGoblinState(URI_SLEEP, true);
     questionTextEl.textContent = payload.questionText || "";
@@ -1390,7 +1390,7 @@ function getWebviewHtml(
   });
 
   /* ── Startup: show intro screens then signal ready ───────────────────── */
-  renderDots(1);
+  renderDots(1, 1);
 
   var CHAT_MESSAGES = [
     "Hey! I'm Drawgoblin",
@@ -1424,12 +1424,19 @@ function getWebviewHtml(
       });
       btn.classList.add("difficulty-slab-selected");
       for (var j = 0; j < diffBtns.length; j++) diffBtns[j].disabled = true;
+      if (${choosePreset ? "true" : "false"}) {
+        var picked = btn.classList.contains("difficulty-slab-deep") ? "deep" : btn.classList.contains("difficulty-slab-quick") ? "quick" : "standard";
+        vscode.postMessage({ type: "preset", preset: picked });
+        return;
+      }
       setTimeout(function() { showScreenById("screen-flow-loading"); }, 700);
       setTimeout(function() { showScreenById("screen-intro"); }, 700 + 2500);
       setTimeout(function() { showScreenById("screen-goblin"); }, 700 + 2500 + 1500);
       setTimeout(function() { showScreenById("screen-chat"); }, 700 + 2500 + 1500 + 900);
     });
   }
+  var currentSlab = document.querySelector(".difficulty-slab-${currentPreset === "deep" || currentPreset === "quick" ? currentPreset : "standard"}");
+  if (currentSlab) currentSlab.classList.add("difficulty-slab-selected");
 
   // Chat cycling
   var chatMsgIndex = 0;
@@ -1451,11 +1458,14 @@ function getWebviewHtml(
   }
   updateChatBubble();
 
-  // Open on the loading screen and tell the host immediately. The question
-  // replaces this screen as soon as it is ready, instead of waiting through
-  // the difficulty tour and the chat.
-  showScreenById("screen-loading");
-  vscode.postMessage({ type: "ready" });
+  // A depth choice happens before the plan is built. Question panels still
+  // open on the loading screen so the question can appear immediately.
+  if (${choosePreset ? "true" : "false"}) {
+    showScreenById("screen-difficulty");
+  } else {
+    showScreenById("screen-loading");
+    vscode.postMessage({ type: "ready" });
+  }
 
   /* ── Host message handler ─────────────────────────────────────────────── */
   window.addEventListener("message", function (event) {
@@ -1480,8 +1490,10 @@ export function createQuizPanel(
   snippet: string,
   language: string,
   extensionUri?: vscode.Uri,
+  progress?: { index: number; total: number },
 ): QuizView {
   const nonce = getNonce();
+  let shownProgress = progress;
 
   const localResourceRoots = extensionUri
     ? [vscode.Uri.joinPath(extensionUri, "media")]
@@ -1596,14 +1608,17 @@ export function createQuizPanel(
   panel.webview.html = getWebviewHtml(panel.webview, snippet, language, nonce, uris);
 
   return {
-    showQuestion(question: GeneratedQuestion): void {
+    showQuestion(question: GeneratedQuestion, nextProgress?: { index: number; total: number }): void {
       if (disposed) return;
+      if (nextProgress) shownProgress = nextProgress;
       post({
         type: "showQuestion",
         kind: question.kind,
         questionText: question.question,
         options: question.options ?? [],
         items: question.items ?? [],
+        progressIndex: shownProgress?.index ?? 1,
+        progressTotal: shownProgress?.total ?? 1,
       });
     },
 
@@ -1673,4 +1688,59 @@ export function createQuizPanel(
       if (!disposed) panel.dispose();
     },
   };
+}
+
+/** Ask for Quick, Standard, or Deep before the question plan is built. */
+export function chooseCheckPreset(
+  extensionUri: vscode.Uri,
+  currentPreset: string,
+): Promise<"quick" | "standard" | "deep" | undefined> {
+  return new Promise((resolve) => {
+    const nonce = getNonce();
+    const panel = vscode.window.createWebviewPanel(
+      "comprehensionGuard.preset",
+      "Check depth",
+      { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false },
+      { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, "media")] },
+    );
+    const makeUri = (file: string): string =>
+      panel.webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "media", file)).toString();
+    const uris: MediaUris = {
+      goblinSleep: makeUri("goblin-sleep.png"),
+      goblinIdle: makeUri("goblin-idle.png"),
+      goblinCorrect: makeUri("goblin-correct.png"),
+      goblinWrong: makeUri("goblin-wrong.png"),
+      arrowDown: makeUri("6758d.svg"),
+      arrowDownRed: makeUri("d10af.svg"),
+      arrowUp: makeUri("e3091.svg"),
+      dotFull: makeUri("e0bf4.svg"),
+      dotHalf: makeUri("a822a.svg"),
+      dotFull2: makeUri("9e436.svg"),
+      dotFull3: makeUri("a365e.svg"),
+      logo: makeUri("drawbridge-logo.png"),
+      goblinWalk: makeUri("goblin_walk_circle.gif"),
+      bridgeLeft: makeUri("bridge-open-left.png"),
+      bridgeRight: makeUri("bridge-open-right.png"),
+      dot1: makeUri("e0bf4.svg"),
+      dot2a: makeUri("12289.svg"),
+      dot2b: makeUri("9e436.svg"),
+      dot3: makeUri("a365e.svg"),
+      dotEmpty: makeUri("a822a.svg"),
+    };
+    let settled = false;
+    const finish = (preset: "quick" | "standard" | "deep" | undefined) => {
+      if (settled) return;
+      settled = true;
+      resolve(preset);
+      panel.dispose();
+    };
+    panel.webview.onDidReceiveMessage((message: unknown) => {
+      if (!message || typeof message !== "object") return;
+      const preset = (message as { type?: string; preset?: string }).preset;
+      if ((message as { type?: string }).type !== "preset") return;
+      if (preset === "quick" || preset === "standard" || preset === "deep") finish(preset);
+    });
+    panel.onDidDispose(() => finish(undefined));
+    panel.webview.html = getWebviewHtml(panel.webview, "", "", nonce, uris, true, currentPreset);
+  });
 }

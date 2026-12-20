@@ -224,10 +224,9 @@ function keyIdeaFor(unit: UnitFact, override: ConceptOverride | undefined): stri
   return signature.length > 0 ? signature.slice(0, 120) : unit.unit;
 }
 
-function makeSlot(unit: UnitFact, type: QuestionType, override: ConceptOverride | undefined): PlanSlot {
-  const cost = QUESTION[type];
+function makeSlot(unit: UnitFact, preset: CheckPreset, override: ConceptOverride | undefined): PlanSlot {
+  const cost = QUESTION.multiple_choice;
   return {
-    type,
     unit: unit.unit,
     file: unit.file,
     concept: conceptFor(unit, override),
@@ -276,11 +275,12 @@ export function draftPlan(units: UnitFact[], preset: CheckPreset, opts?: DraftPl
   let covered = 0;
   let remaining = rules.budget;
 
-  const emit = (unit: UnitFact, type: QuestionType): void => {
+  const slotSeconds = QUESTION.multiple_choice.seconds;
+  const emit = (unit: UnitFact): void => {
     const key = slotKey(unit.file, unit.unit);
     if (seen.has(key)) return;
     seen.add(key);
-    const slot = makeSlot(unit, type, concepts?.get(unit.unit));
+    const slot = makeSlot(unit, preset, concepts?.get(unit.unit));
     slots.push(slot);
     covered += coveredBySlot(unit, slot.points, groups.get(unit));
     remaining -= slot.estimatedSeconds;
@@ -291,14 +291,13 @@ export function draftPlan(units: UnitFact[], preset: CheckPreset, opts?: DraftPl
     if (seen.has(key)) continue;
     const group = groups.get(unit);
     if (group && group.representative !== unit) continue;
-    const type = pickType(unit, preset, remaining);
-    if (!type) break;
-    emit(unit, type);
+    if (remaining < slotSeconds) break;
+    emit(unit);
   }
 
   if (slots.length === 0 && units.some((unit) => unit.logic > 0)) {
     const fallback = considered[0];
-    if (fallback) emit(fallback, "multiple_choice");
+    if (fallback) emit(fallback);
   }
 
   const estimatedSeconds = slots.reduce((sum, slot) => sum + slot.estimatedSeconds, 0);

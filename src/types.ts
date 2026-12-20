@@ -34,7 +34,7 @@ export type GeneratedQuestion = {
 };
 export type CriterionVerdict = { id: string; verdict: "pass" | "fail" | "n/a"; evidence: string };
 export type JudgeResult =
-  | { kind: "decided"; verdicts: CriterionVerdict[]; misconception?: string }
+  | { kind: "decided"; verdicts: CriterionVerdict[]; misconception?: string; feedback?: string }
   | { kind: "no_decision"; reason: string };
 export type Provider =
   | "openai"

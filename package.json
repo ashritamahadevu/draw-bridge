@@ -191,8 +191,8 @@
         },
         "comprehensionGuard.misgradeReportUrl": {
           "type": "string",
-          "default": "",
-          "description": "Optional URL that receives a JSON POST when a student marks a grade as wrong. Reports are always saved on the computer."
+          "default": "https://drawbrdge.com/api/misgrade",
+          "description": "URL that receives a JSON POST when a student marks a grade as wrong. Defaults to the DrawBridge site. Reports are always saved on the computer. Clear this setting to keep reports local only."
         },
         "comprehensionGuard.supabaseUrl": {
           "type": "string",
@@ -204,38 +204,11 @@
           "default": "",
           "description": "Supabase anon key. The session token is stored in SecretStorage, not this setting."
         },
-        "comprehensionGuard.mode": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "learn",
-            "walkthrough"
-          ],
-          "default": "auto",
-          "description": "auto uses a walkthrough only for a large multi-file agent change. learn always uses one check. walkthrough always walks through multi-file agent changes."
-        },
-        "comprehensionGuard.walkthroughFileThreshold": {
-          "type": "number",
-          "default": 7,
-          "minimum": 2,
-          "description": "In auto mode, start a walkthrough when an agent changes at least this many files."
-        },
-        "comprehensionGuard.walkthroughLineThreshold": {
-          "type": "number",
-          "default": 500,
-          "minimum": 1,
-          "description": "In auto mode, start a walkthrough when an agent change adds at least this many lines."
-        },
         "comprehensionGuard.maxFollowups": {
           "type": "number",
           "default": 3,
           "minimum": 1,
           "description": "Maximum number of follow-up questions before a final decision."
-        },
-        "comprehensionGuard.agentPause": {
-          "type": "boolean",
-          "default": true,
-          "description": "Let an AI agent finish writing, then hold that code for a check. A general check pastes the code in after you pass. An in-depth check asks one question per chunk, with that chunk highlighted and locked against edits and copying."
         },
         "comprehensionGuard.checkPreset": {
           "type": "string",
@@ -245,7 +218,7 @@
             "deep"
           ],
           "default": "standard",
-          "description": "How the check is shown after the agent finishes. Tree-sitter scores the generated code and decides how many questions to ask and which type each one is. Quick keeps that code out of the editor until the questions pass, then pastes it in. Standard and Deep highlight each planned chunk and lock it against edits and copying."
+          "description": "How the check is shown after the agent finishes. Tree-sitter scores the generated code and decides how many questions to ask. The model chooses each question type. Quick keeps that code out of the editor until the questions pass, then pastes it in. Standard and Deep highlight each planned chunk and lock it against edits and copying."
         },
         "comprehensionGuard.preferredLanguage": {
           "type": "string",
@@ -264,9 +237,9 @@
         },
         "comprehensionGuard.desktopSyncEnabled": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "scope": "application",
-          "description": "Opt in to sending new quiz questions, answers, feedback, and assessment results to the paired desktop app on this computer. Turning off pauses delivery and retains pending records. Does not change Supabase sync."
+          "description": "Send new quiz questions, answers, feedback, and assessment results to the paired desktop app on this computer. On by default. Turning off pauses delivery and retains pending records. Does not change Supabase sync."
         }
       }
     }
@@ -284,7 +257,7 @@
     "test:unit": "npm run test:network && npm run test:claude-walkthrough",
     "test:network": "npx -y tsx --test \"test/network/*.test.ts\"",
     "test:network:slow": "npx -y tsx --test \"test/network/slow/*.slow.test.ts\"",
-    "test:claude-walkthrough": "npx -y tsx --test test/claudeCodePayloads.test.ts test/walkthrough.test.ts",
+    "test:claude-walkthrough": "npx -y tsx --test test/claudeCodePayloads.test.ts",
     "test:integration": "npx -y tsx test/integration/runTest.ts",
     "test:interference": "node esbuild.js && node test/interference/runInterference.js",
     "test:e2e:walkthrough": "node esbuild.js && node test/e2e/run.js",

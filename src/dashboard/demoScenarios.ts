@@ -101,8 +101,8 @@ export function demoEvents(name: DemoScenario, now = Date.now()): DashboardEvent
     schemaVersion: 1, type: "settings.updated", eventId: id + "-settings", installationId: id,
     occurredAt: now, updatedAt: now, enabled: true, charThreshold: 200, minAnswerLength: 15,
     provider: "claude-cli", model: "", gradingMode: "free-text", nonCriticalPassFraction: 0.5,
-    mode: "auto", walkthroughFileThreshold: 7, walkthroughLineThreshold: 500, maxFollowups: 3,
-    agentPause: true, checkPreset: name === "struggling" ? "quick" : "standard",
+    maxFollowups: 3,
+    checkPreset: name === "struggling" ? "quick" : "standard",
     preferredLanguage: "", strictness: name === "strong" ? "strict" : "standard", examDate: "", interviewDate: "",
   });
   return events;

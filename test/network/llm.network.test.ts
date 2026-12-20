@@ -340,4 +340,27 @@ describe("grading: network drops after the question is shown", () => {
     assert.deepEqual(r, { kind: "no_decision", reason: "empty_criteria" });
     assert.equal(server.requests.length, 0);
   });
+
+  test("judge miss returns guiding feedback", async () => {
+    useOllama(server.base);
+    server.handler = () => ollamaReply(judgeJson(["fail", "fail"]));
+    const r = await runJudge(fakeContext());
+    assert.equal(r.kind, "decided");
+    if (r.kind === "decided") {
+      assert.equal(r.feedback, "Look at how the items are combined.");
+    }
+  });
+
+  test("judge feedback that restates the reference answer is dropped", async () => {
+    useOllama(server.base);
+    server.handler = () => ollamaReply({
+      ...judgeJson(["fail", "fail"]),
+      feedback: "The answer is 6, the sum of the items.",
+    });
+    const r = await runJudge(fakeContext());
+    assert.equal(r.kind, "decided");
+    if (r.kind === "decided") {
+      assert.equal(r.feedback, "");
+    }
+  });
 });

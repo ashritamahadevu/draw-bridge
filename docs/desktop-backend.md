@@ -39,11 +39,11 @@ Launch the extension using the repository's VS Code Extension Development Host c
 
 1. Run **Comprehension Guard: Connect Desktop Dashboard** from the Command Palette.
 2. Select the `pairing-token` file created above. In the macOS file picker, Command+Shift+G lets you enter `~/.drawbridge/`.
-3. Accept the local backend address. Connecting enables desktop sync.
+3. Accept the local backend address. Desktop sync is already on by default; connecting stores the pairing token.
 4. Finish a normal comprehension quiz.
 5. Run **Comprehension Guard: Desktop Sync Status** to see connectivity, pending records, and last successful sync.
 
-Desktop sync is off by default. Disable **Comprehension Guard: Desktop Sync Enabled** in user settings to stop new capture and pause pending delivery. Pending files are retained; re-enabling sends them. A request already in flight may finish. Quiz text and student answers are included, but complete source snippets, API keys, prompts, account credentials, and absolute file paths are not included as separate payload fields. Explanation events send the generic feedback "Explanation requested." rather than copying the answer key. This change does not remove keys already stored by older versions or change the extension's separate learning log. Questions and user-written answers may themselves contain code or sensitive text; no source-code scrubber runs on those fields.
+Desktop sync is on by default. Disable **Comprehension Guard: Desktop Sync Enabled** in user settings to stop new capture and pause pending delivery. Pending files are retained; re-enabling sends them. A request already in flight may finish. Quiz text and student answers are included, but complete source snippets, API keys, prompts, account credentials, and absolute file paths are not included as separate payload fields. Explanation events send the generic feedback "Explanation requested." rather than copying the answer key. This change does not remove keys already stored by older versions or change the extension's separate learning log. Questions and user-written answers may themselves contain code or sensitive text; no source-code scrubber runs on those fields.
 
 Supported: local VS Code and backend on the same computer. Remote SSH, WSL, containers, and Codespaces are not supported. The separate [Electron History application](../desktop/app/README.md) now reads this backend through a restricted main-process/preload bridge. Start the standalone backend first; Electron does not start another receiver or change its storage.
 
@@ -53,9 +53,10 @@ Every endpoint requires `Authorization: Bearer <pairing-token>`. Browser-origin 
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /v1/events` | Validate and commit one dashboard v1 event (`review.recorded`, `mastery.updated`, `recall.updated`, `file.updated`, `file.edges`, `profile.updated`, `prepset.created`, `settings.updated`), then acknowledge its `eventId` |
+| `POST /v1/events` | Validate and commit one dashboard v1 event (`review.recorded`, `commit.recorded`, `mastery.updated`, `recall.updated`, `file.updated`, `file.edges`, `profile.updated`, `prepset.created`, `settings.updated`), then acknowledge its `eventId` |
 | `POST /v1/heartbeat` | Update extension last-seen time |
 | `GET /v1/history?limit=50&offset=0&projectId=...` | Newest review rows first; page size 1–200; optional exact project-ID filter applied before pagination. Response echoes projectId (null for all projects). |
+| `GET /v1/commits?projectId=...` | Newest recorded commits first, up to 100. Each row includes changed files, coverage, and the source files that had no passing check before the commit. |
 | `GET /v1/projects` | Per-project totals, scored/unscored counts, latest activity/name and average assessment out of five, derived from all saved review rows |
 | `GET /v1/home` | Three latest reviews (including unscored), plus three concepts ranked by lowest average recorded assessment score |
 | `GET /v1/growth?days=7` | Raw score points, average out of five, counts, plus a first-try (`retries = 0`) average; accepts `7`, `30`, `all` |
@@ -91,7 +92,7 @@ The extension stores the pairing token in VS Code SecretStorage. Do not expose i
 
 `settings.updated` is one bag, and the newest `updatedAt` wins. The extension sends it when a `comprehensionGuard` setting changes, when the profile is saved, and when desktop sync is turned on. The same 15-second flush reads `GET /v1/settings`. A newer bag is written into global VS Code settings and the local profile, and that write is not sent back.
 
-The bag contains `enabled`, `charThreshold`, `minAnswerLength`, `provider`, `model`, `gradingMode`, `nonCriticalPassFraction`, `mode`, `walkthroughFileThreshold`, `walkthroughLineThreshold`, `maxFollowups`, `agentPause`, `checkPreset`, `preferredLanguage`, `strictness`, `examDate`, and `interviewDate`. Values use the same enums and ranges as the extension settings. API keys, `supabaseUrl`, `supabaseAnonKey`, `misgradeReportUrl`, and `desktopSyncEnabled` are not in the bag.
+The bag contains `enabled`, `charThreshold`, `minAnswerLength`, `provider`, `model`, `gradingMode`, `nonCriticalPassFraction`, `maxFollowups`, `checkPreset`, `preferredLanguage`, `strictness`, `examDate`, and `interviewDate`. Older bags may still include `mode`, `agentPause`, and the walkthrough thresholds. Those fields are ignored. Values use the same enums and ranges as the extension settings. API keys, `supabaseUrl`, `supabaseAnonKey`, `misgradeReportUrl`, and `desktopSyncEnabled` are not in the bag.
 
 ## Score and count definitions
 
@@ -102,6 +103,8 @@ The bag contains `enabled`, `charThreshold`, `minAnswerLength`, `provider`, `mod
 - Walkthrough cancellation, bypass, and explanation exits (including during a debug edit) also create local attempt/review records. They do not update mastery/recall. Local statistics exclude the ungraded cancellation outcome as well as bypass/explanation.
 - A bypass count is observed quiz bypasses, not every possible skipped insertion. Failed questions can still be scored/completed. No denominator-based bypass rate or pass-rate chart is supplied yet.
 - File paths are workspace-relative or null if the workspace is unavailable. Projects are identified by a hash of their workspace URI. Moving a project changes its identity in this MVP.
+- A review may include `git`: `branch`, `commit`, `remote`, and `dirty`. The remote has credentials removed. Folders that are not git repos omit `git`. The first time a folder is watched, the extension remembers `HEAD` and does not backfill older commits. Later `HEAD` moves become `commit.recorded` events with workspace-relative files.
+- Commit coverage means a `pass` or `disputed` review for that same relative path was recorded after the parent commit and no later than this commit. Docs, lockfiles, and generated paths stay in the file list but do not decide coverage. Coverage does not mean the committed diff was quizzed again.
 
 The desktop Projects view (Home > Browse projects) shows real project summaries and opens project-specific History. Project averages use the same non-null assessment scores as the existing backend, with equal weight per review; they are not mastery or first-try scores. An unscored-only project has no numeric average. Projects with no saved reviews are not listed. Identical project names remain separate when their IDs differ; the most recent review supplies the display name. This is an additive read API: event payloads, existing tables, pairing and storage locations are unchanged.
 

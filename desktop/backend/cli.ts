@@ -21,6 +21,8 @@ async function main() {
     databasePath: path.join(directory, "dashboard.sqlite"), token, port,
     demoScenarios: process.env.DRAWBRIDGE_DEMO_SCENARIOS === "1",
   });
+  const boundPort = new URL(backend.endpoint).port;
+  await fs.writeFile(path.join(directory, "backend-port"), boundPort, { mode: 0o600 });
   console.log("Dashboard backend: " + backend.endpoint);
   console.log("Pairing token file: " + tokenPath);
   console.log("The extension connects to this backend on its own.");

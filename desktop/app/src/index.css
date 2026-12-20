@@ -152,6 +152,10 @@
 .history-view .live-details { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 12px 24px; padding: 20px; border: 1px solid rgba(189,219,193,.15); border-radius: 16px; }
 .history-view .live-details dt { margin: 0; font-size: 13px; }
 .history-view .live-details dd { font-size: 14px; }
+.history-commits { list-style: none; margin: 0 0 22px; padding: 0; display: grid; gap: 10px; }
+.history-commits li { display: grid; gap: 4px; padding: 12px 16px; border: 1px solid rgba(189,219,193,.15); border-radius: 12px; color: #d7eee0; }
+.history-commits strong { font-size: 15px; }
+.history-commits span { color: #8fa795; font-size: 13px; }
 .prototype-banner { position: absolute; left: 440px; right: 45px; top: 20px; z-index: 50; background: #2b2716; border: 1px solid #756136; color: #f1dfb4; border-radius: 8px; padding: 10px 14px; font: 14px/1.4 "Inter", Arial, sans-serif; text-align: center; pointer-events: none; }
 
 @font-face {
@@ -1288,6 +1292,7 @@
 .live-settings-form label { display: flex; flex-direction: column; gap: 6px; color: #c5d4c8; font-size: 14px; }
 .live-settings-form input, .live-settings-form select { background: #141b16; color: #e7eee8; border: 1px solid #4c6653; border-radius: 10px; padding: 8px 10px; }
 .live-settings-form button { justify-self: start; }
+.live-settings-form .live-hint { grid-column: 1 / -1; }
 
 .file-map-screen { color: #e7eee8; }
 .file-map-board { position: absolute; left: 168px; top: 148px; width: 760px; height: 760px; border: 1px solid rgba(189,219,193,.28); border-radius: 28px; background: rgba(18,22,19,.72); }

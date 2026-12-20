@@ -316,6 +316,7 @@ export function judgeJson(verdict: "pass" | "fail"): string {
       { id: "c2", analysis: "checked", verdict, evidence: verdict === "pass" ? "largest first" : "NONE" },
     ],
     misconception: verdict === "pass" ? "" : "Thinks it filters orders.",
+    feedback: verdict === "pass" ? "" : "Look at which orders are kept.",
   });
 }
 

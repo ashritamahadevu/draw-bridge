@@ -2,6 +2,13 @@
 
 export type CheckOutcome = "pass" | "fail" | "bypass" | "explained" | "disputed" | "ungraded";
 export type CheckShape = "general" | "chunk";
+export type GitSnapshot = {
+  branch: string;
+  commit: string;
+  remote: string;
+  dirty: boolean;
+};
+export type CommitCoverage = "covered" | "partial" | "unchecked";
 
 type Envelope = {
   schemaVersion: 1;
@@ -29,6 +36,18 @@ export type ReviewEvent = Envelope & {
   filePath: string | null;
   retries: number;
   masteryAfter: number | null;
+  git?: GitSnapshot;
+};
+
+export type CommitEvent = Envelope & {
+  type: "commit.recorded";
+  project: { id: string; name: string };
+  commit: string;
+  parent: string;
+  parentAt: number | null;
+  branch: string;
+  subject: string;
+  files: string[];
 };
 
 export type MasteryEvent = Envelope & {
@@ -106,11 +125,7 @@ export type SettingsEvent = Envelope & {
   model: string;
   gradingMode: string;
   nonCriticalPassFraction: number;
-  mode: string;
-  walkthroughFileThreshold: number;
-  walkthroughLineThreshold: number;
   maxFollowups: number;
-  agentPause: boolean;
   checkPreset: string;
   preferredLanguage: string;
   strictness: string;
@@ -120,6 +135,7 @@ export type SettingsEvent = Envelope & {
 
 export type DashboardEvent =
   | ReviewEvent
+  | CommitEvent
   | MasteryEvent
   | RecallEvent
   | FileEvent
@@ -132,7 +148,6 @@ const outcomes = new Set(["pass", "fail", "bypass", "explained", "disputed", "un
 const shapes = new Set(["general", "chunk"]);
 const providers = new Set(["openai", "anthropic", "gemini", "ollama", "claude-cli", "cursor-cli", "codex-cli", "gemini-cli", "copilot-cli"]);
 const gradingModes = new Set(["free-text", "multiple-choice"]);
-const modes = new Set(["auto", "learn", "walkthrough"]);
 const presets = new Set(["quick", "standard", "deep"]);
 const strictnessLevels = new Set(["lenient", "standard", "strict"]);
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -140,6 +155,25 @@ const str = (v: unknown, max: number): v is string => typeof v === "string" && v
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const unit = (v: unknown): v is number => finite(v) && v >= 0 && v <= 1;
 const stamp = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const sha = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{7,64}$/i.test(v);
+
+function remoteHasCredentials(remote: string): boolean {
+  if (!remote) return false;
+  try {
+    const url = new URL(remote);
+    return Boolean(url.username || url.password);
+  } catch {
+    return /^[a-z][a-z0-9+.-]*:\/\/[^/\s]*@/i.test(remote);
+  }
+}
+
+function isGitSnapshot(v: unknown): v is GitSnapshot {
+  if (!object(v)) return false;
+  return str(v.branch, 200) && v.branch.length > 0
+    && sha(v.commit)
+    && str(v.remote, 500) && !remoteHasCredentials(v.remote)
+    && typeof v.dirty === "boolean";
+}
 
 /** Workspace-relative paths only. Absolute paths and parent traversal stay on the machine. */
 export function isRelativePath(value: string): boolean {
@@ -184,7 +218,20 @@ export function isReviewEvent(v: unknown): v is ReviewEvent {
     && str(v.groupId, 100) && v.groupId.length > 0
     && (v.filePath === null || (str(v.filePath, 2000) && isRelativePath(v.filePath)))
     && Number.isSafeInteger(v.retries) && (v.retries as number) >= 0
-    && (v.masteryAfter === null || unit(v.masteryAfter));
+    && (v.masteryAfter === null || unit(v.masteryAfter))
+    && (v.git === undefined || isGitSnapshot(v.git));
+}
+
+export function isCommitEvent(v: unknown): v is CommitEvent {
+  if (!object(v) || v.type !== "commit.recorded" || !envelope(v)) return false;
+  if (!object(v.project) || !str(v.project.id, 128) || !v.project.id || !str(v.project.name, 500)) return false;
+  return sha(v.commit)
+    && (v.parent === "" || sha(v.parent))
+    && (v.parentAt === null || stamp(v.parentAt))
+    && str(v.branch, 200) && v.branch.length > 0
+    && str(v.subject, 500)
+    && Array.isArray(v.files) && v.files.length <= 200
+    && v.files.every((file) => str(file, 2000) && isRelativePath(file));
 }
 
 export function isMasteryEvent(v: unknown): v is MasteryEvent {
@@ -263,11 +310,7 @@ export function isSettingsEvent(v: unknown): v is SettingsEvent {
     && str(v.model, 200)
     && typeof v.gradingMode === "string" && gradingModes.has(v.gradingMode)
     && unit(v.nonCriticalPassFraction)
-    && typeof v.mode === "string" && modes.has(v.mode)
-    && atLeast(v.walkthroughFileThreshold, 2)
-    && atLeast(v.walkthroughLineThreshold, 1)
     && atLeast(v.maxFollowups, 1)
-    && typeof v.agentPause === "boolean"
     && typeof v.checkPreset === "string" && presets.has(v.checkPreset)
     && str(v.preferredLanguage, 200)
     && typeof v.strictness === "string" && strictnessLevels.has(v.strictness)
@@ -277,6 +320,7 @@ export function isSettingsEvent(v: unknown): v is SettingsEvent {
 
 export function isDashboardEvent(v: unknown): v is DashboardEvent {
   return isReviewEvent(v)
+    || isCommitEvent(v)
     || isMasteryEvent(v)
     || isRecallEvent(v)
     || isFileEvent(v)

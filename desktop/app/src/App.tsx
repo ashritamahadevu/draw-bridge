@@ -5,6 +5,7 @@ import HistoryScreen from "./screens/HistoryScreen";
 import ProjectsScreen from "./screens/ProjectsScreen";
 import HomeScreen from "./screens/HomeScreen";
 import SettingsScreen from "./screens/SettingsScreen";
+import SetupScreen from "./screens/SetupScreen";
 import type { ProjectSummary } from "../electron/contract";
 import MapAllScreen from "./screens/MapAllScreen";
 import InterviewScreen from "./screens/InterviewScreen";
@@ -50,8 +51,6 @@ export default function App() {
   const [homePanel, setHomePanel] = useState<HomePanel>("home");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedProject, setSelectedProject] = useState<Pick<ProjectSummary, "id" | "name"> | null>(null);
-  const [scenario, setScenario] = useState("");
-  const [scenarioVersion, setScenarioVersion] = useState(0);
   const [toolbarMotion, setToolbarMotion] = useState({
     from: 0,
     to: 0,
@@ -62,14 +61,21 @@ export default function App() {
   const [scale, setScale] = useState(1);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [interviewLocked, setInterviewLocked] = useState(true);
+  const [setupOpen, setSetupOpen] = useState(true);
+  const [setupChecked, setSetupChecked] = useState(false);
 
   useEffect(() => {
     const bridge = window.drawbridge;
     if (!bridge) return;
     let active = true;
     void bridge.readUpdateStatus().then(status => { if (active && status) setUpdate(status); });
-    void bridge.readScenario?.().then(result => { if (active && result.ok) setScenario(result.data.scenario ?? ""); });
     void bridge.readLicense().then(result => { if (active && result.ok) setInterviewLocked(!result.data.features.includes("interview")); });
+    void bridge.readSetup().then(result => {
+      if (!active) return;
+      const setup = result.ok ? result.data.setup : null;
+      setSetupOpen(!setup || (!setup.completed && !setup.skipped));
+      setSetupChecked(true);
+    }).catch(() => { if (active) setSetupChecked(true); });
     const stop = bridge.onUpdateStatus(status => { if (active) setUpdate(status); });
     return () => { active = false; stop(); };
   }, []);
@@ -128,8 +134,8 @@ export default function App() {
           } as CSSProperties
         }
       >
-        <div className="screen-transition" key={screen + "-" + scenarioVersion + (settingsOpen ? "-settings" : screen === "home" ? "-" + homePanel : "")}>
-          {settingsOpen ? <SettingsScreen onBack={() => setSettingsOpen(false)} /> : screen === "home" ? homePanel === "projects" ? <ProjectsScreen
+        <div className="screen-transition" key={setupOpen ? "setup" : screen + (settingsOpen ? "-settings" : screen === "home" ? "-" + homePanel : "")}>
+          {!setupChecked ? null : setupOpen ? <SetupScreen onDone={() => setSetupOpen(false)} /> : settingsOpen ? <SettingsScreen onBack={() => setSettingsOpen(false)} onSetup={() => setSetupOpen(true)} /> : screen === "home" ? homePanel === "projects" ? <ProjectsScreen
             onOpenProject={project => { setSelectedProject(project); navigateTo("history"); }}
             onOpenHistory={() => { setSelectedProject(null); navigateTo("history"); }}
           /> : <HomeScreen onOpenProjects={() => setHomePanel("projects")} /> : screen === "history" ? <HistoryScreen
@@ -138,28 +144,7 @@ export default function App() {
             onProjectChange={setSelectedProject}
           /> : screen === "growth" ? <GrowthScreen /> : screen === "interview" ? <InterviewScreen /> : <MapAllScreen />}
         </div>
-        <div className="app-account">
-          {__DRAWBRIDGE_DEMO_SCENARIOS__ && window.drawbridge?.loadScenario && (
-          <label className="scenario-switch">
-            <span>Scenario</span>
-            <select aria-label="Simulated dataset" value={scenario} onChange={event => {
-              const name = event.target.value;
-              const loadScenario = window.drawbridge?.loadScenario;
-              setScenario(name);
-              if (!loadScenario) return;
-              void loadScenario(name).then(result => {
-                if (result.ok) setScenarioVersion(version => version + 1);
-              });
-            }}>
-              <option value="">Saved data</option>
-              <option value="fresh">Fresh · Peasant</option>
-              <option value="struggling">Struggling · Squire</option>
-              <option value="decay">Decay · Knight</option>
-              <option value="steady">Steady · Wizard</option>
-              <option value="strong">Strong · King</option>
-            </select>
-          </label>
-          )}
+        {!setupOpen && <div className="app-account">
           <button className="live-button" aria-current={screen === "interview" ? "page" : undefined} aria-label={interviewLocked ? "Interview, subscription required" : "Interview"} type="button" onClick={() => navigateTo("interview")}>Interview</button>
           <button aria-label="Settings" className="home-gear" type="button" onClick={() => setSettingsOpen(true)}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -171,8 +156,8 @@ export default function App() {
             <img alt="" src="./assets/home/e05a2.svg" />
             <p><span>Welcome, </span><strong>user-31</strong></p>
           </div>
-        </div>
-        <nav aria-label="DrawBridge">
+        </div>}
+        {!setupOpen && <nav aria-label="DrawBridge">
           {navItems.map((item) => (
             <button
               aria-current={screen === item.screen ? "page" : undefined}
@@ -184,7 +169,7 @@ export default function App() {
               type="button"
             />
           ))}
-        </nav>
+        </nav>}
       </div>
       {update && (
         <UpdateBanner

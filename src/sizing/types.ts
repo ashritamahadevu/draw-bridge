@@ -97,7 +97,8 @@ export type Score = {
 };
 
 export type PlanSlot = {
-  type: QuestionType;
+  /** Left unset. The model chooses the question kind when it writes the question. */
+  type?: QuestionType;
   unit: string;
   file: string;
   concept: string;

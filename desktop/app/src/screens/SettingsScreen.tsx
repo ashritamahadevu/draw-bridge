@@ -14,11 +14,7 @@ const fields: { key: keyof SettingsEvent; label: string; kind: "boolean" | "numb
   { key: "model", label: "Model", kind: "text" },
   { key: "gradingMode", label: "Grading", kind: "choice", choices: ["free-text", "multiple-choice"] },
   { key: "nonCriticalPassFraction", label: "Non-critical pass fraction", kind: "number" },
-  { key: "mode", label: "Mode", kind: "choice", choices: ["auto", "learn", "walkthrough"] },
-  { key: "walkthroughFileThreshold", label: "Walkthrough file threshold", kind: "number" },
-  { key: "walkthroughLineThreshold", label: "Walkthrough line threshold", kind: "number" },
   { key: "maxFollowups", label: "Max follow-ups", kind: "number" },
-  { key: "agentPause", label: "Pause the agent", kind: "boolean" },
   { key: "checkPreset", label: "Check preset", kind: "choice", choices: ["quick", "standard", "deep"] },
   { key: "preferredLanguage", label: "Preferred language", kind: "text" },
   { key: "strictness", label: "Strictness", kind: "choice", choices: ["lenient", "standard", "strict"] },
@@ -26,7 +22,7 @@ const fields: { key: keyof SettingsEvent; label: string; kind: "boolean" | "numb
   { key: "interviewDate", label: "Interview date", kind: "text" },
 ];
 
-export default function SettingsScreen({ onBack }: { onBack: () => void }) {
+export default function SettingsScreen({ onBack, onSetup }: { onBack: () => void; onSetup?: () => void }) {
   const [current, setCurrent] = useState<SettingsEvent | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
@@ -81,7 +77,8 @@ export default function SettingsScreen({ onBack }: { onBack: () => void }) {
         <header className="live-panel-heading">
           <button className="settings-back" type="button" onClick={onBack}>Back</button>
           <h1 id="settings-heading">Settings</h1>
-          <p>The goblin name stays on this computer. The fields below are the shared student settings. API keys stay in VS Code.</p>
+          <p>The goblin name stays on this computer. The fields below are the shared student settings. API keys are saved on this computer and copied into the extension.</p>
+          {onSetup && <button className="live-button" type="button" onClick={onSetup}>Open setup</button>}
         </header>
         <form className="live-settings-form goblin-name-form" onSubmit={(event) => {
           event.preventDefault();

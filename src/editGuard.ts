@@ -12,7 +12,8 @@ import {
   setQuizActive,
   state,
 } from "./state";
-import { beginQuestion, runComprehensionGate } from "./quiz";
+import { runPlannedGate } from "./plannedGate";
+
 import { InsertWindow, KEYSTROKE_MAX, STREAM_QUIET_MS, insertedSpans, quizSnippet } from "./insertWindow";
 import { rememberAcceptedSnippet, wasJustAccepted } from "./acceptedSnippets";
 
@@ -239,32 +240,25 @@ async function startInlineQuiz(
   windows.clear(windowKey);
   setQuizActive(true);
   state.processing = true;
-  const prepared = beginQuestion(
-    context,
-    snippet,
-    editor.document.languageId,
-    undefined,
-    editor.document.uri.scheme === "file" ? editor.document.uri.fsPath : undefined,
-  );
   const current = editor.document.getText();
   const startOffset = editor.document.offsetAt(placed.start);
   const endOffset = editor.document.offsetAt(placed.end);
   const before = current.slice(0, startOffset) + current.slice(endOffset);
   const lock = lockDocument(editor.document, before);
   try {
-    const passed = await runComprehensionGate(
-      snippet,
+    const passed = await runPlannedGate(
       context,
+      snippet,
       editor.document.languageId,
       {
         source: "inline",
         shape: "general",
         groupId: randomUUID(),
         filePath: editor.document.uri.scheme === "file" ? editor.document.uri.fsPath : undefined,
-        prepared,
         editor,
         range: placed,
       },
+      current,
     );
     if (passed) {
       lock.accept();
@@ -302,9 +296,9 @@ async function quizDeferred(context: vscode.ExtensionContext): Promise<void> {
   setQuizActive(true);
   state.processing = true;
   try {
-    const passed = await runComprehensionGate(
-      next.snippet,
+    const passed = await runPlannedGate(
       context,
+      next.snippet,
       next.document.languageId,
       {
         source: "inline",
@@ -312,6 +306,7 @@ async function quizDeferred(context: vscode.ExtensionContext): Promise<void> {
         groupId: randomUUID(),
         filePath: next.document.uri.scheme === "file" ? next.document.uri.fsPath : undefined,
       },
+      next.document.getText(),
     );
     if (passed) {
       const end = next.document.lineAt(Math.max(0, next.document.lineCount - 1)).range.end;

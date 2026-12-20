@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { startDashboardBackend } from "../desktop/backend/server";
 import { DashboardOutbox } from "../src/dashboard/outbox";
-import { isReviewEvent, localEndpoint, type ReviewEvent } from "../src/dashboard/protocol";
+import { isCommitEvent, isReviewEvent, localEndpoint, type ReviewEvent } from "../src/dashboard/protocol";
 import { recordMastery, recordReview, registerDashboardSync } from "../src/dashboard/service";
 import { parseRecallTopic, recallUri } from "../src/dashboard/recallLink";
 import { weekKey } from "../src/dashboard/rank";
@@ -252,6 +252,52 @@ test("protocol refuses external endpoints, absolute paths, and scores on bypasse
   e.filePath = "../outside.ts"; assert.equal(isReviewEvent(e), false);
 });
 
+test("reviews may omit git, and commit events reject absolute paths and credentialed remotes", () => {
+  const plain = event();
+  assert.equal(isReviewEvent(plain), true);
+  const withGit = event();
+  withGit.git = { branch: "main", commit: "a".repeat(40), remote: "https://github.com/example/app.git", dirty: true };
+  assert.equal(isReviewEvent(withGit), true);
+  withGit.git = { ...withGit.git, remote: "https://user:secret@github.com/example/app.git" };
+  assert.equal(isReviewEvent(withGit), false);
+  const commit = {
+    schemaVersion: 1 as const, type: "commit.recorded" as const, eventId: "commit-1", installationId: "test-install",
+    occurredAt: Date.now(), project: { id: "project-1", name: "Example" }, commit: "b".repeat(40), parent: "a".repeat(40),
+    parentAt: Date.now() - 1000, branch: "main", subject: "Add reader", files: ["src/app.ts"],
+  };
+  assert.equal(isCommitEvent(commit), true);
+  assert.equal(isCommitEvent({ ...commit, files: ["C:/secret/app.ts"] }), false);
+});
+
+test("a commit is covered only when a passing check on the same file landed before it", async t => {
+  const f = await fixture(t);
+  const parentAt = 1_000;
+  const commitAt = 3_000;
+  const review = event("pass", 1);
+  review.filePath = "src/app.ts";
+  review.occurredAt = 2_000;
+  review.project = { id: "project-1", name: "Example" };
+  assert.equal((await f.request("/v1/events", review)).status, 200);
+  const covered = {
+    schemaVersion: 1, type: "commit.recorded", eventId: "commit-covered", installationId: "test-install",
+    occurredAt: commitAt, project: review.project, commit: "c".repeat(40), parent: "a".repeat(40),
+    parentAt, branch: "main", subject: "Covered change", files: ["src/app.ts", "README.md"],
+  };
+  const unchecked = {
+    ...covered, eventId: "commit-open", commit: "d".repeat(40), occurredAt: 4_000, subject: "Unchecked change",
+    files: ["src/other.ts"],
+  };
+  assert.equal((await f.request("/v1/events", covered)).status, 200);
+  assert.equal((await f.request("/v1/events", unchecked)).status, 200);
+  const page = await (await f.request("/v1/commits?projectId=project-1")).json() as { commits: { commit: string; coverage: string; uncovered: string[] }[] };
+  const coveredRow = page.commits.find(row => row.commit === covered.commit);
+  const openRow = page.commits.find(row => row.commit === unchecked.commit);
+  assert.equal(coveredRow?.coverage, "covered");
+  assert.deepEqual(coveredRow?.uncovered, []);
+  assert.equal(openRow?.coverage, "unchecked");
+  assert.deepEqual(openRow?.uncovered, ["src/other.ts"]);
+});
+
 test("extension capture is opt-in and persists question details without source code or absolute paths", async t => {
   const f = await fixture(t); const store = new Map<string, unknown>();
   const storage = path.join(f.directory, "extension");
@@ -339,6 +385,7 @@ async function waitUntil(predicate: () => boolean) {
 
 test("disabled desktop sync does not inspect dashboard storage or disrupt local recording", async () => {
   resetStub();
+  settings.set("comprehensionGuard.desktopSyncEnabled", false);
   const context = fakeContext();
   Object.defineProperty(context, "globalStorageUri", {
     get() { throw new Error("Desktop storage must not be inspected while sync is off"); },
@@ -719,6 +766,34 @@ test("map marks a strong file understood and a weak file not yet", async t => {
   assert.equal(weak?.status, "not-yet");
   assert.equal(map.edges.length, 1);
   assert.equal((await (await f.request("/v1/map")).json() as { files: { path: string }[] }).files.length, 2);
+});
+
+test("setup can be saved before the extension connects and keys stay out of the status response", async t => {
+  const f = await fixture(t);
+  const empty = await (await f.request("/v1/setup")).json() as { setup: unknown; keys: { openai: boolean } };
+  assert.equal(empty.setup, null);
+  assert.equal(empty.keys.openai, false);
+  const setup = {
+    updatedAt: Date.now(), completed: true, skipped: false, installHooks: false,
+    enabled: true, charThreshold: 200, minAnswerLength: 15, provider: "openai", model: "",
+    gradingMode: "free-text", nonCriticalPassFraction: 0.5, maxFollowups: 3, checkPreset: "standard",
+    preferredLanguage: "python", strictness: "standard", examDate: "", interviewDate: "",
+  };
+  const saved = await f.request("/v1/setup", setup);
+  assert.equal(saved.status, 200);
+  const key = await f.request("/v1/setup/key", { provider: "openai", key: "sk-test-setup-key" });
+  assert.equal(key.status, 200);
+  const status = await (await f.request("/v1/setup")).json() as { setup: { provider: string }; keys: { openai: boolean } };
+  assert.equal(status.setup.provider, "openai");
+  assert.equal(status.keys.openai, true);
+  assert.equal(JSON.stringify(status).includes("sk-test-setup-key"), false);
+  const secrets = await (await f.request("/v1/setup/secrets")).json() as { keys: { openai: string } };
+  assert.equal(secrets.keys.openai, "sk-test-setup-key");
+  const settings = await (await f.request("/v1/settings")).json() as { settings: { provider: string; preferredLanguage: string } | null };
+  assert.equal(settings.settings?.provider, "openai");
+  assert.equal(settings.settings?.preferredLanguage, "python");
+  const keyFile = path.join(f.directory, "provider-keys.json");
+  assert.equal((await fs.readFile(keyFile, "utf8")).includes("sk-test-setup-key"), true);
 });
 
 test("recall links keep the topic and reject an empty one", () => {

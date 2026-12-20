@@ -71,8 +71,8 @@ on Refresh, but environment changes require restarting the desktop app.
 3. Run **Comprehension Guard: Connect Desktop Dashboard** from the Command
    Palette. Choose the existing pairing-token file printed by Terminal 1.
    Normally it is C:\Users\Owner\.drawbridge\pairing-token.
-4. Accept http://127.0.0.1:43821 (or the actual configured port). Pairing enables
-   Desktop Sync. **Desktop Sync Status** reports delivery/pending/quarantine state.
+4. Accept http://127.0.0.1:43821 (or the actual configured port). Desktop Sync
+   is on by default. **Desktop Sync Status** reports delivery/pending/quarantine state.
 5. Use an already configured provider/grading setup to complete an ordinary
    comprehension quiz: run **Comprehension Guard: Paste (guarded)** with a
    sufficiently large code snippet (default threshold: 200 characters) and

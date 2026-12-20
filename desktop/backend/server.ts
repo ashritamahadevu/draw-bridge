@@ -8,6 +8,8 @@ import { interviewAnswer, interviewList, interviewPrep, interviewRead, interview
 import { searchProject } from "../../src/memory/codeIndex";
 import { isProjectId } from "../../src/dashboard/views";
 import { hasFeature, licenseActivate, licenseCheckout, licensePortal, licenseRefresh, licenseSignin, licenseStatus, subscriptionRequired } from "./license";
+import { hooksInstalled, installHooks, probeCli, probeOllama } from "./setupActions";
+import { isSetupRecord, keyPresence, readProviderKeys, readSetup, setupAsSettings, writeProviderKey, writeSetup, type SetupRecord } from "./setupStore";
 import * as path from "node:path";
 
 async function readJson(req: http.IncomingMessage, reply: (status: number, value: unknown) => void): Promise<unknown | undefined> {
@@ -79,6 +81,11 @@ export async function startDashboardBackend(options: { databasePath: string; tok
         reply(200, { schemaVersion: 1, extensionConnected: lastSeenAt !== null && Date.now() - lastSeenAt < 45000,
           lastSeenAt, lastSyncedAt: database.lastReceivedAt }); return;
       }
+      if (req.method === "GET" && url.pathname === "/v1/commits") {
+        const projectId = url.searchParams.get("projectId");
+        if (projectId !== null && !isProjectId(projectId)) { reply(400, { error: "Invalid project ID" }); return; }
+        reply(200, { commits: database.commits(projectId ?? undefined), projectId }); return;
+      }
       if (req.method === "GET" && url.pathname === "/v1/history") {
         const limit = Number(url.searchParams.get("limit") ?? 50), offset = Number(url.searchParams.get("offset") ?? 0);
         if (!Number.isInteger(limit) || limit < 1 || limit > 200 || !Number.isSafeInteger(offset) || offset < 0) { reply(400, { error: "Invalid pagination" }); return; }
@@ -103,7 +110,61 @@ export async function startDashboardBackend(options: { databasePath: string; tok
       if (req.method === "GET" && url.pathname === "/v1/profile") { reply(200, { profile: database.profile() }); return; }
       if (req.method === "GET" && url.pathname === "/v1/prepsets") { reply(200, { sets: database.prepSets() }); return; }
       if (req.method === "GET" && url.pathname === "/v1/checks") { reply(200, { checks: database.checks() }); return; }
-      if (req.method === "GET" && url.pathname === "/v1/settings") { reply(200, { settings: database.settings() }); return; }
+      if (req.method === "GET" && url.pathname === "/v1/settings") {
+        const stored = database.settings();
+        const setup = readSetup(keyDir);
+        reply(200, { settings: stored ?? (setup ? setupAsSettings(setup) : null) });
+        return;
+      }
+      if (url.pathname.startsWith("/v1/setup")) req.socket.setTimeout(20000);
+      if (req.method === "GET" && url.pathname === "/v1/setup") {
+        reply(200, {
+          setup: readSetup(keyDir),
+          keys: keyPresence(keyDir),
+          hooksInstalled: hooksInstalled(),
+          extensionConnected: lastSeenAt !== null && Date.now() - lastSeenAt < 45000,
+        });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/v1/setup/secrets") {
+        reply(200, { keys: readProviderKeys(keyDir) });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/setup") {
+        const payload = await readJson(req, reply); if (payload === undefined) return;
+        if (!isSetupRecord(payload)) { reply(400, { error: "Invalid setup" }); return; }
+        const record = { ...(payload as SetupRecord), updatedAt: Date.now() };
+        writeSetup(keyDir, record);
+        let hooks = { ok: true, detail: "" };
+        if (record.installHooks) hooks = installHooks();
+        reply(200, { setup: record, hooksInstalled: hooksInstalled(), hookDetail: hooks.detail });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/setup/key") {
+        const payload = await readJson(req, reply); if (payload === undefined) return;
+        const body = payload as { provider?: unknown; key?: unknown };
+        if (typeof body.provider !== "string" || typeof body.key !== "string") { reply(400, { error: "Invalid key" }); return; }
+        try { writeProviderKey(keyDir, body.provider, body.key); }
+        catch { reply(400, { error: "Invalid key" }); return; }
+        reply(200, { keys: keyPresence(keyDir) });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/setup/cli") {
+        const payload = await readJson(req, reply); if (payload === undefined) return;
+        const provider = (payload as { provider?: unknown }).provider;
+        if (typeof provider !== "string") { reply(400, { error: "Invalid provider" }); return; }
+        reply(200, probeCli(provider));
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/v1/setup/ollama") {
+        reply(200, await probeOllama());
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/setup/hooks") {
+        const result = installHooks();
+        reply(result.ok ? 200 : 500, { hooksInstalled: hooksInstalled(), detail: result.detail });
+        return;
+      }
       if (req.method === "GET" && url.pathname === "/v1/rank") { reply(200, database.rank()); return; }
       if (demoView && req.method === "GET" && url.pathname === "/v1/demo/scenario") {
         reply(200, { scenario: database.activeScenario() }); return;
@@ -176,7 +237,7 @@ export async function startDashboardBackend(options: { databasePath: string; tok
       reply(200, { eventId: event.eventId }); // Acknowledge only after SQLite commits.
     } catch { if (!res.headersSent) reply(500, { error: "Could not store request" }); }
   }
-  server.requestTimeout = 5000;
+  server.requestTimeout = 20000;
   server.headersTimeout = 5000;
   server.setTimeout(5000, socket => socket.destroy());
   try {

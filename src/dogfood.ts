@@ -14,11 +14,7 @@ export type DogfoodSettings = {
   model: string;
   gradingMode: string;
   nonCriticalPassFraction: number;
-  mode: string;
-  walkthroughFileThreshold: number;
-  walkthroughLineThreshold: number;
   maxFollowups: number;
-  agentPause: boolean;
   checkPreset: string;
 };
 
@@ -107,11 +103,7 @@ export function readDogfoodSettings(config: ConfigGet): DogfoodSettings {
     model: clip(config.get("model", ""), 80),
     gradingMode: clip(config.get("gradingMode", "free-text"), 40) || "free-text",
     nonCriticalPassFraction: finiteNumber(config.get("nonCriticalPassFraction", 0.5), 0.5),
-    mode: clip(config.get("mode", "auto"), 40) || "auto",
-    walkthroughFileThreshold: finiteNumber(config.get("walkthroughFileThreshold", 7), 7),
-    walkthroughLineThreshold: finiteNumber(config.get("walkthroughLineThreshold", 500), 500),
     maxFollowups: finiteNumber(config.get("maxFollowups", 3), 3),
-    agentPause: config.get<boolean>("agentPause", true) !== false,
     checkPreset: preset === "quick" || preset === "deep" ? preset : "standard",
   };
 }
@@ -226,17 +218,13 @@ export function issueBody(packet: DogfoodPacket | undefined, sentence: string): 
   const settings = packet.settings;
   const settingLines: [string, string | number | boolean][] = [
     ["enabled", settings.enabled],
-    ["mode", settings.mode],
     ["provider", settings.provider],
     ["model", settings.model || "(default)"],
     ["gradingMode", settings.gradingMode],
     ["charThreshold", settings.charThreshold],
     ["minAnswerLength", settings.minAnswerLength],
     ["nonCriticalPassFraction", settings.nonCriticalPassFraction],
-    ["walkthroughFileThreshold", settings.walkthroughFileThreshold],
-    ["walkthroughLineThreshold", settings.walkthroughLineThreshold],
     ["maxFollowups", settings.maxFollowups],
-    ["agentPause", settings.agentPause],
     ["checkPreset", settings.checkPreset],
   ];
   for (const [key, value] of settingLines) {

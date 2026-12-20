@@ -21,6 +21,7 @@ Live at **https://drawbrdge.com**
 | `assets/styles.css` | Layout, type, and motion. |
 | `assets/interactions.js` | Scroll story, motion toggle, demo dialog, team filters, and waitlist submit. |
 | `api/waitlist.js` | Vercel serverless function for the waitlist. `POST` saves a signup, `GET` returns the count. |
+| `api/misgrade.js` | Vercel serverless function for misgrade reports. `POST` saves a disputed grade from the extension. |
 
 Plain HTML, CSS, and JS. No build step. The pages use a near-black ground, charcoal panels, and the mint, sage, and fern palette.
 
@@ -30,6 +31,10 @@ Signups are saved in an Upstash for Redis database connected through the Vercel 
 
 - `waitlist:emails` is the set of every email.
 - `waitlist:entry:<email>` holds that person's role, school, source and join date.
+
+## Misgrade reports
+
+When a student clicks **My answer was right**, the extension keeps a local copy and posts the same JSON to `https://drawbrdge.com/api/misgrade`. The function stores each report on `misgrade:reports` in the same Redis database as the waitlist, newest first, and keeps the latest 2000. Review those entries and open a GitHub issue when the grade was actually wrong. The endpoint does not list reports over HTTP.
 
 ## Run it locally
 

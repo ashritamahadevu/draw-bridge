@@ -1,5 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createNetServer, type AddressInfo, type Socket } from "node:net";
+import * as os from "node:os";
+import * as path from "node:path";
 
 /**
  * Test harness for network-failure tests.
@@ -218,10 +221,12 @@ export function fakeContext() {
   const store = new Map<string, unknown>();
   const secrets = new Map<string, string>();
   const updates: { key: string; value: unknown }[] = [];
+  const storage = path.join(os.tmpdir(), "cg-test-storage", randomUUID());
   return {
     store,
     secretStore: secrets,
     updates,
+    globalStorageUri: { fsPath: storage, toString: () => storage },
     globalState: {
       get<T>(key: string, fallback?: T): T {
         return (store.has(key) ? store.get(key) : fallback) as T;
@@ -285,6 +290,7 @@ export function judgeJson(verdicts: ("pass" | "fail" | "n/a")[], ids = ["c1", "c
       evidence: v === "pass" ? "it returns 6" : "NONE",
     })),
     misconception: verdicts.includes("fail") ? "Thinks it concatenates." : "",
+    feedback: verdicts.includes("fail") ? "Look at how the items are combined." : "",
   };
 }
 

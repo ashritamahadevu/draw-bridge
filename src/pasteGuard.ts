@@ -11,7 +11,7 @@ import {
   state,
   withoutEditGuard,
 } from "./state";
-import { beginQuestion, runComprehensionGate } from "./quiz";
+import { runPlannedGate } from "./plannedGate";
 import { rememberAcceptedSnippet } from "./acceptedSnippets";
 
 const BUILTIN_PASTE = "editor.action.clipboardPasteAction";
@@ -57,20 +57,13 @@ export function registerPasteGuard(context: vscode.ExtensionContext): void {
         return;
       }
 
-      const prepared = beginQuestion(
-        context,
-        clipboardText,
-        editor?.document.languageId ?? "",
-        undefined,
-        editor?.document.uri.fsPath,
-      );
-
       if (!editor || !selection) {
-        const passed = await runComprehensionGate(
-          clipboardText,
+        const passed = await runPlannedGate(
           context,
-          editor?.document.languageId,
-          { source: "paste", filePath: editor?.document.uri.fsPath, prepared, shape: "general", groupId: randomUUID() },
+          clipboardText,
+          editor?.document.languageId ?? "",
+          { source: "paste", filePath: editor?.document.uri.fsPath, shape: "general", groupId: randomUUID() },
+          clipboardText,
         );
         if (passed) {
           await performPaste();
@@ -104,20 +97,20 @@ export function registerPasteGuard(context: vscode.ExtensionContext): void {
       }
       const lock = lockDocument(editor.document, before);
       try {
-        const passed = await runComprehensionGate(
-          clipboardText,
+        const passed = await runPlannedGate(
           context,
+          clipboardText,
           editor.document.languageId,
           {
             source: "paste",
             shape: "general",
             groupId: randomUUID(),
             filePath: editor.document.uri.fsPath,
-            prepared,
             editor,
             range: placed,
             lock,
           },
+          editor.document.getText(),
         );
         if (passed) {
           lock.accept();

@@ -85,15 +85,15 @@ async function treeSitterPlan(filePath: string, source: string, prefs: Parameter
   return draftPlan(touched, planPreset(prefs));
 }
 
-test("question count and type are the tree-sitter plan for the generated code", async () => {
+test("question count is the tree-sitter plan for the generated code", async () => {
   const source = many(8);
   const prefs = { preset: "standard" as const };
   const planned = await planForEdits([edit("/ws/a.js", source)], prefs);
   const plan = await treeSitterPlan("/ws/a.js", source, prefs);
   assert.equal(planned.chunks.length, plan.slots.length);
   assert.deepEqual(
-    planned.chunks.map((chunk) => [chunk.unit, chunk.questionType, modelKindFor(chunk.questionType)]),
-    plan.slots.map((slot) => [slot.unit, slot.type, modelKindFor(slot.type)]),
+    planned.chunks.map((chunk) => chunk.unit),
+    plan.slots.map((slot) => slot.unit),
   );
   assert.ok(planned.chunks.length > 1);
   assert.ok(planned.chunks.every((chunk) => chunk.code.includes(`function ${chunk.unit}`)));
@@ -109,20 +109,16 @@ test("more generated code asks more questions, and a quick budget asks fewer", a
   assert.ok(quick.chunks.length < standard.chunks.length);
 });
 
-test("the same generated function gets the type the plan assigns for each preset", async () => {
+test("a planned chunk does not carry a tree-sitter-chosen type", async () => {
   const source = wide("classify");
   const presets = ["quick", "standard", "deep"] as const;
-  const types = [];
   for (const preset of presets) {
     const planned = await planForEdits([edit("/ws/a.js", source)], { preset });
     const plan = await treeSitterPlan("/ws/a.js", source, { preset });
     assert.equal(planned.chunks.length, plan.slots.length);
-    assert.equal(planned.chunks[0]?.questionType, plan.slots[0]?.type);
-    types.push(planned.chunks[0]?.questionType);
+    assert.equal(planned.chunks[0]?.questionType, undefined);
+    assert.equal(plan.slots[0]?.type, undefined);
   }
-  assert.equal(types[0], "ordering");
-  assert.equal(types[1], "explain");
-  assert.equal(types[2], "change");
   assert.equal(modelKindFor("ordering"), "ordering");
   assert.equal(modelKindFor("explain"), "free-text");
   assert.equal(modelKindFor("change"), "debug");
@@ -175,12 +171,12 @@ test("deep names the unit in a change question and quick names it in an ordering
     const chunk = planned.chunks[0];
     assert.ok(chunk);
     const question = questionForChunk(
-      { unit: chunk.fact, questionType: chunk.questionType, concept: "control-flow", reason: "" },
+      { unit: chunk.fact, questionType: "multiple_choice", concept: "control-flow", reason: "" },
       { preset },
     );
     assert.match(question.prompt, /classify/);
     assert.equal(question.code?.includes("function classify"), true);
-    assert.equal(chunk.questionType, preset === "quick" ? "ordering" : "change");
+    assert.equal(chunk.questionType, undefined);
   }
 });
 

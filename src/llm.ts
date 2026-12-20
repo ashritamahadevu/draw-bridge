@@ -15,7 +15,7 @@ import type {
   QuestionKind,
 } from "./types";
 
-export const PROMPT_VERSION = "v4";
+export const PROMPT_VERSION = "v5";
 export const PARSER_VERSION = "v2";
 
 const FETCH_TIMEOUT_MS = 60_000;
@@ -142,6 +142,8 @@ export type GenerateParams = {
   language: string;
   mode: GradingMode;
   kind?: QuestionKind;
+  /** When set, the model chooses the question kind from this list. */
+  allowedKinds?: QuestionKind[];
 };
 
 export type JudgeParams = {
@@ -217,7 +219,7 @@ function normalizeCriterion(raw: unknown, index: number): Criterion | null {
 
 export function parseGeneratedPayload(
   rawText: string,
-  mode: GradingMode | QuestionKind,
+  mode: GradingMode | QuestionKind | "choose",
 ): GeneratedQuestion {
   const jsonText = extractJsonBlock(rawText);
   let parsed: unknown;
@@ -333,10 +335,25 @@ export function parseGeneratedPayload(
   };
 }
 
+export function allowedKindsForPreset(preset: string): QuestionKind[] {
+  if (preset === "quick") {
+    return ["multiple-choice", "ordering"];
+  }
+  if (preset === "deep") {
+    return ["multiple-choice", "ordering", "free-text", "debug"];
+  }
+  return ["multiple-choice", "ordering", "free-text"];
+}
+
+export function fallbackKindForPreset(preset: string): QuestionKind {
+  return preset === "quick" ? "multiple-choice" : "free-text";
+}
+
 export function buildGeneratePrompt(
   snippet: string,
   language: string,
-  mode: GradingMode | QuestionKind,
+  mode: GradingMode | QuestionKind | "choose",
+  allowedKinds?: QuestionKind[],
 ): string {
   const code = capSnippet(snippet);
   const sharedRules = `
@@ -355,6 +372,22 @@ Rubric authoring (free-text only): ship 1-3 atomic criteria. One critical criter
 - No reference leakage and no "must say exactly/verbatim/word for word".
 - Each criterion also has a "hint" shown to the student when they miss it. The hint names where to look and must not state the outcome, return value, or correct behavior. Good hint: "Check the first condition and what the function does when it matches." Bad hint: "The function returns immediately."
 `.trim();
+
+  if (mode === "choose") {
+    const kinds = (allowedKinds && allowedKinds.length > 0 ? allowedKinds : ["multiple-choice", "free-text"]).join(", ");
+    return `${sharedRules}
+
+Choose the one question kind that best checks whether the student understands this snippet. Allowed kinds: ${kinds}.
+Return STRICT JSON only for the kind you chose.
+- multiple-choice: "kind", "question", "referenceAnswer", "criteria": [], "options" (3-4 strings), "correctIndex", "conceptTags", "flagged"
+- ordering: "kind", "question", "referenceAnswer", "items" (shuffled steps), "correctOrder" (indexes of items in the right order), "conceptTags", "flagged"
+- free-text: "kind", "question", "referenceAnswer", "criteria" (1-3 atomic criteria), "conceptTags", "flagged"
+- debug: "kind", "question", "referenceAnswer", "buggyCode" with ONE small behavior bug, "cases" (2-4 cases the original code satisfies), "criteria", "conceptTags", "flagged"
+
+<code language="${language}">
+${code}
+</code>`;
+  }
 
   if (mode === "debug") {
     return `${sharedRules}
@@ -480,11 +513,12 @@ ${caseBlock}
 ${wrappedAnswer}
 
 Return JSON only:
-{"criteria":[{"id": string, "analysis": string (<=200 chars), "verdict":"pass|fail|n/a", "evidence": string (short quote from student answer, "ABSENCE CHECK: ..." for negatives, or "NONE")}]}
+{"criteria":[{"id": string, "analysis": string (<=200 chars), "verdict":"pass|fail|n/a", "evidence": string (short quote from student answer, "ABSENCE CHECK: ..." for negatives, or "NONE")}], "misconception": string, "feedback": string}
 Field order per criterion: analysis, then verdict, then evidence.
 If the required idea is absent, evidence is "NONE" and verdict is "fail".
 If a quote entails the criterion, use that quote and verdict "pass".
 Also include top-level "misconception": "" when they passed, or one sentence under 120 characters naming the wrong idea when they missed it.
+Also include top-level "feedback": "" when they passed. When they missed, write one or two sentences that tell the student where to look and what to reconsider. Do not state the return value, output, correct behavior, or reference answer. Do not quote the criteria. A good miss: "Look at the first condition and what the function does when it matches." A bad miss: "The function returns immediately."
 Do not put code blocks or backslash escapes inside JSON strings.`;
 }
 
@@ -852,6 +886,51 @@ function readMisconception(raw: string): string {
   return match[1].replace(/\\"/g, "\"").slice(0, 120);
 }
 
+function readJudgeFeedback(raw: string): string {
+  const jsonText = extractJsonBlock(raw);
+  try {
+    const parsed = JSON.parse(jsonText) as { feedback?: unknown };
+    if (typeof parsed.feedback === "string") {
+      return parsed.feedback.trim().slice(0, 280);
+    }
+  } catch {
+    // fall through to regex
+  }
+  const match = raw.match(/"feedback"\s*:\s*"((?:\\.|[^"\\]){0,320})"/);
+  if (!match) {
+    return "";
+  }
+  try {
+    return (JSON.parse(`"${match[1]}"`) as string).trim().slice(0, 280);
+  } catch {
+    return match[1].replace(/\\"/g, "\"").trim().slice(0, 280);
+  }
+}
+
+function normalizeLeakText(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/** Drop judge feedback that restates the hidden answer or a criterion. */
+export function safeJudgeFeedback(feedback: string, question: GeneratedQuestion): string {
+  const text = feedback.trim().slice(0, 280);
+  if (!text) {
+    return "";
+  }
+  const hay = normalizeLeakText(text);
+  const reference = normalizeLeakText(question.referenceAnswer);
+  if (reference.length >= 8 && hay.includes(reference)) {
+    return "";
+  }
+  for (const criterion of question.criteria) {
+    const leak = normalizeLeakText(criterion.text);
+    if (leak.length >= 16 && hay.includes(leak)) {
+      return "";
+    }
+  }
+  return text;
+}
+
 function normalizeVerdict(value: unknown): "pass" | "fail" | "n/a" | null {
   if (typeof value !== "string") {
     return null;
@@ -874,8 +953,14 @@ async function runGenerateOnce(
   if (providerNeedsApiKey(provider) && !apiKey.trim()) {
     throw new Error("Missing API key for configured provider.");
   }
-  const prompt = buildGeneratePrompt(params.snippet, params.language, params.kind ?? params.mode);
-  const tokenCap = params.kind === "debug" ? GENERATE_MAX_TOKENS[provider] : Math.min(1024, GENERATE_MAX_TOKENS[provider]);
+  const choosing = Boolean(params.allowedKinds && params.allowedKinds.length > 0 && !params.kind);
+  const prompt = buildGeneratePrompt(
+    params.snippet,
+    params.language,
+    choosing ? "choose" : (params.kind ?? params.mode),
+    params.allowedKinds,
+  );
+  const tokenCap = params.kind === "debug" || choosing ? GENERATE_MAX_TOKENS[provider] : Math.min(1024, GENERATE_MAX_TOKENS[provider]);
   const raw = await completeChat(
     provider,
     apiKey,
@@ -885,7 +970,10 @@ async function runGenerateOnce(
     0.2,
     true,
   );
-  const parsed = parseGeneratedPayload(raw, params.kind ?? params.mode);
+  const parsed = parseGeneratedPayload(raw, choosing ? "choose" : (params.kind ?? params.mode));
+  if (choosing && params.allowedKinds && !params.allowedKinds.includes(parsed.kind)) {
+    throw new Error("Model chose a question kind this preset does not allow.");
+  }
   if (parsed.kind !== "debug") {
     return parsed;
   }
@@ -951,7 +1039,7 @@ export function clearQuestionCache(): void {
 
 function questionCacheKey(params: GenerateParams): string {
   return createHash("sha256")
-    .update(`${params.mode}|${params.kind ?? ""}|${params.language}|${params.snippet}`)
+    .update(`${params.mode}|${params.kind ?? ""}|${(params.allowedKinds ?? []).join(",")}|${params.language}|${params.snippet}`)
     .digest("hex");
 }
 
@@ -1039,7 +1127,12 @@ export async function judge(params: JudgeParams): Promise<JudgeResult> {
       if (!verdicts) {
         return { kind: "no_decision", reason: "parse_failed" };
       }
-      return { kind: "decided", verdicts, misconception: readMisconception(raw) };
+      return {
+        kind: "decided",
+        verdicts,
+        misconception: readMisconception(raw),
+        feedback: safeJudgeFeedback(readJudgeFeedback(raw), params.question),
+      };
     } catch (err) {
       if (isAbortError(err)) {
         return { kind: "no_decision", reason: "timeout" };

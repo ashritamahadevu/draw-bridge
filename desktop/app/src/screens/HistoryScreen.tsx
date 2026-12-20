@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import BrandLogo from "../components/BrandLogo";
 import Toolbar from "../components/Toolbar";
 import type { ReviewEvent } from "../../../../src/dashboard/protocol";
-import type { ConnectionStatus, ProjectSummary } from "../../electron/contract";
+import type { CommitRow, ConnectionStatus, ProjectSummary } from "../../electron/contract";
 
 const pageSize = 20;
 const date = (value: number | null) => {
@@ -48,6 +48,8 @@ export default function HistoryScreen({ project, onProjectChange }: {
   const [filter, setFilter] = useState<"all" | "week" | "review">("all");
   const [query, setQuery] = useState("");
   const [projectsError, setProjectsError] = useState("");
+  const [commits, setCommits] = useState<CommitRow[]>([]);
+  const [commitsError, setCommitsError] = useState("");
   const requestNumber = useRef(0);
 
   async function load(nextOffset: number) {
@@ -57,18 +59,21 @@ export default function HistoryScreen({ project, onProjectChange }: {
     setError("");
     setStatusError("");
     setProjectsError("");
+    setCommitsError("");
     const bridge = window.drawbridge;
     if (!bridge) {
       setError("Desktop bridge unavailable. Open this interface with npm.cmd start in desktop/app, rather than in a web browser.");
       setChecks([]);
+      setCommits([]);
       setStatus(null);
       setLoading(false);
       return;
     }
     try {
-      const [history, connection, list] = await Promise.all([
+      const [history, connection, list, commitPage] = await Promise.all([
         bridge.readHistory({ limit: 200, offset: 0, projectId: project?.id }), bridge.readStatus(),
         bridge.readProjects(),
+        bridge.readCommits(project?.id),
       ]);
       if (request !== requestNumber.current) return;
       if (!history.ok) {
@@ -83,9 +88,16 @@ export default function HistoryScreen({ project, onProjectChange }: {
       if (!connection.ok) setStatusError(connection.error);
       setProjects(list.ok ? list.data.projects : []);
       if (!list.ok) setProjectsError(list.error);
+      if (!commitPage.ok) {
+        setCommits([]);
+        setCommitsError(commitPage.error);
+      } else {
+        setCommits(commitPage.data.commits);
+      }
     } catch {
       if (request !== requestNumber.current) return;
       setChecks([]);
+      setCommits([]);
       setStatus(null);
       setError("The desktop bridge could not complete the request. Restart the desktop app and check the backend terminal.");
     } finally {
@@ -152,6 +164,17 @@ export default function HistoryScreen({ project, onProjectChange }: {
             <span>{shortDate(week.start)} · completed</span>
           </article>)}
         </div>
+        <h2 className="history-section-title">Commits</h2>
+        <p className="live-hint">Coverage means a passing check was recorded for that file before the commit. The committed diff is not quizzed again.</p>
+        {commitsError && <p className="live-hint">Commits unavailable: {commitsError}</p>}
+        {commits.length === 0 && !commitsError ? <p className="live-hint">No new commits recorded yet. The first look at a folder only remembers the current commit.</p>
+          : <ul className="history-commits">
+            {commits.map(commit => <li key={commit.project.id + commit.commit}>
+              <strong>{commit.subject || "Untitled commit"}</strong>
+              <span>{commit.commit.slice(0, 7)} · {commit.branch} · {date(commit.occurredAt)} · {commit.coverage}</span>
+              {commit.uncovered.length > 0 && <span>Unchecked: {commit.uncovered.join(", ")}</span>}
+            </li>)}
+          </ul>}
         <h2 className="history-section-title">Checks</h2>
         <div className="live-history-tools">
           <div className="history-filter-controls">
@@ -226,6 +249,11 @@ export default function HistoryScreen({ project, onProjectChange }: {
                         <dt>Project</dt><dd>{event.project.name || "Unnamed project"}</dd>
                         <dt>Date</dt><dd>{date(event.occurredAt)}</dd>
                         <dt>File</dt><dd>{event.filePath || "Not available"}</dd>
+                        {event.git && <>
+                          <dt>Branch</dt><dd>{event.git.branch}</dd>
+                          <dt>Commit</dt><dd>{event.git.commit.slice(0, 7)}{event.git.dirty ? " · dirty" : " · clean"}</dd>
+                          <dt>Remote</dt><dd>{event.git.remote || "No remote"}</dd>
+                        </>}
                         <dt>Source / mode</dt><dd>{event.source} / {event.mode}</dd>
                         <dt>Topic / check shape</dt><dd>{event.topic || "Not tagged"} / {event.shape}</dd>
                         <dt>Check group</dt><dd>{event.groupId}</dd>

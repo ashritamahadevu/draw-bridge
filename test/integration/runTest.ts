@@ -302,7 +302,6 @@ function writeUserSettings(userData: string): void {
     "comprehensionGuard.enabled": true,
     "comprehensionGuard.charThreshold": 200,
     "comprehensionGuard.provider": "openai",
-    "comprehensionGuard.mode": "learn",
     "workbench.startupEditor": "none",
     "workbench.enableExperiments": false,
     "workbench.tips.enabled": false,

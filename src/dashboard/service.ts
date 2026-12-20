@@ -10,6 +10,7 @@ import {
   localEndpoint,
   type CheckOutcome,
   type CheckShape,
+  type CommitEvent,
   type DashboardEvent,
   type FileEdgesEvent,
   type FileEvent,
@@ -21,15 +22,29 @@ import {
   type ReviewEvent,
   type SettingsEvent,
 } from "./protocol";
+import { commitExists, listCommitsSince, readCommit, readGitSnapshot, readHead } from "./git";
 
 const SECRET = "comprehensionGuard.desktopToken";
 const ENDPOINT = "comprehensionGuard.desktopEndpoint";
 const LAST_SYNC = "comprehensionGuard.desktopLastSyncedAt";
 const SETTINGS_AT = "comprehensionGuard.desktopSettingsUpdatedAt";
+const SETUP_AT = "comprehensionGuard.desktopSetupUpdatedAt";
 const PROFILE_KEY = "comprehensionGuard.profile";
+const GIT_HEAD = "comprehensionGuard.gitHead.";
 const services = new WeakMap<vscode.ExtensionContext, DashboardOutbox>();
-const enabled = () => vscode.workspace.getConfiguration("comprehensionGuard").get<boolean>("desktopSyncEnabled", false);
+const enabled = () => vscode.workspace.getConfiguration("comprehensionGuard").get<boolean>("desktopSyncEnabled", true);
 const DEFAULT_DESKTOP_ENDPOINT = "http://127.0.0.1:43821";
+
+async function desktopPort(): Promise<string> {
+  if (process.env.DRAWBRIDGE_PORT) return process.env.DRAWBRIDGE_PORT;
+  try {
+    const raw = (await fs.readFile(path.join(os.homedir(), ".drawbridge", "backend-port"), "utf8")).trim();
+    if (/^\d+$/.test(raw)) return raw;
+  } catch {
+    // The backend has not published a port yet.
+  }
+  return "43821";
+}
 
 export async function tryAutoPairDesktop(context: vscode.ExtensionContext): Promise<"already" | "connected" | "waiting" | "unavailable"> {
   if (vscode.env.remoteName) return "unavailable";
@@ -42,8 +57,7 @@ export async function tryAutoPairDesktop(context: vscode.ExtensionContext): Prom
     return "unavailable";
   }
   if (!/^[a-f0-9]{64}$/.test(token)) return "unavailable";
-  const port = process.env.DRAWBRIDGE_PORT;
-  const endpoint = localEndpoint(port ? "http://127.0.0.1:" + port : DEFAULT_DESKTOP_ENDPOINT);
+  const endpoint = localEndpoint("http://127.0.0.1:" + await desktopPort());
   try {
     const response = await fetch(endpoint + "/v1/status", {
       headers: { Authorization: "Bearer " + token },
@@ -80,13 +94,14 @@ async function flush(context: vscode.ExtensionContext): Promise<void> {
   await box.flush(() => connection(context));
   if (box.lastSyncedAt !== null) await context.globalState.update(LAST_SYNC, box.lastSyncedAt);
   await pullSettings(context);
+  await pullSetup(context);
 }
 
 function installationId(context: vscode.ExtensionContext): string {
   return createHash("sha256").update(context.globalStorageUri.toString()).digest("hex");
 }
 
-function projectOf(filePath?: string): { id: string; name: string; relative: string | null } {
+function projectOf(filePath?: string): { id: string; name: string; relative: string | null; folderPath: string | null } {
   const file = filePath ? vscode.Uri.file(filePath) : undefined;
   const folder = file ? vscode.workspace.getWorkspaceFolder?.(file) : vscode.workspace.workspaceFolders?.[0];
   const projectKey = folder?.uri.toString() ?? "unassigned";
@@ -98,6 +113,15 @@ function projectOf(filePath?: string): { id: string; name: string; relative: str
     id: createHash("sha256").update(projectKey).digest("hex"),
     name: folder?.name ?? "Unassigned",
     relative: safe,
+    folderPath: folder?.uri.fsPath ?? null,
+  };
+}
+
+function projectForFolder(folder: vscode.WorkspaceFolder): { id: string; name: string; folderPath: string } {
+  return {
+    id: createHash("sha256").update(folder.uri.toString()).digest("hex"),
+    name: folder.name,
+    folderPath: folder.uri.fsPath,
   };
 }
 
@@ -137,6 +161,7 @@ export async function recordReview(
 ): Promise<void> {
   if (!enabled() || vscode.env.remoteName) return;
   const project = projectOf(input.filePath);
+  const git = project.folderPath ? await readGitSnapshot(project.folderPath) : null;
   const event: ReviewEvent = {
     schemaVersion: 1,
     type: "review.recorded",
@@ -159,8 +184,48 @@ export async function recordReview(
     filePath: project.relative,
     retries: input.retries,
     masteryAfter: input.masteryAfter ?? null,
+    ...(git ? { git } : {}),
   };
   await enqueueDashboard(context, event);
+  await syncCommits(context);
+}
+
+async function syncCommits(context: vscode.ExtensionContext): Promise<void> {
+  if (!enabled() || vscode.env.remoteName) return;
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    const project = projectForFolder(folder);
+    const head = await readHead(project.folderPath);
+    if (!head) continue;
+    const key = GIT_HEAD + project.id;
+    const previous = context.globalState.get<string>(key);
+    if (!previous) {
+      await context.globalState.update(key, head);
+      continue;
+    }
+    if (previous === head) continue;
+    const known = await commitExists(project.folderPath, previous);
+    const commits = known
+      ? await listCommitsSince(project.folderPath, previous, head)
+      : [await readCommit(project.folderPath, head)].filter((commit) => commit !== null);
+    for (const commit of commits) {
+      const event: CommitEvent = {
+        schemaVersion: 1,
+        type: "commit.recorded",
+        eventId: createHash("sha256").update(project.id + ":" + commit.commit).digest("hex").slice(0, 32),
+        installationId: installationId(context),
+        occurredAt: commit.occurredAt,
+        project: { id: project.id, name: project.name },
+        commit: commit.commit,
+        parent: commit.parent,
+        parentAt: commit.parentAt,
+        branch: commit.branch,
+        subject: commit.subject,
+        files: commit.files,
+      };
+      await enqueueDashboard(context, event);
+    }
+    await context.globalState.update(key, head);
+  }
 }
 
 export async function recordMastery(
@@ -311,11 +376,7 @@ function settingsSnapshot(context: vscode.ExtensionContext, updatedAt = Date.now
     model: config.get<string>("model", "") ?? "",
     gradingMode: config.get<string>("gradingMode", "free-text") ?? "free-text",
     nonCriticalPassFraction: config.get<number>("nonCriticalPassFraction", 0.5) ?? 0.5,
-    mode: config.get<string>("mode", "auto") ?? "auto",
-    walkthroughFileThreshold: config.get<number>("walkthroughFileThreshold", 7) ?? 7,
-    walkthroughLineThreshold: config.get<number>("walkthroughLineThreshold", 500) ?? 500,
     maxFollowups: config.get<number>("maxFollowups", 3) ?? 3,
-    agentPause: config.get<boolean>("agentPause", true) ?? true,
     checkPreset: config.get<string>("checkPreset", "standard") ?? "standard",
     preferredLanguage: config.get<string>("preferredLanguage", "") ?? "",
     strictness: config.get<string>("strictness", "standard") || "standard",
@@ -360,11 +421,7 @@ async function applyRemoteSettings(context: vscode.ExtensionContext, event: Sett
       ["model", event.model],
       ["gradingMode", event.gradingMode],
       ["nonCriticalPassFraction", event.nonCriticalPassFraction],
-      ["mode", event.mode],
-      ["walkthroughFileThreshold", event.walkthroughFileThreshold],
-      ["walkthroughLineThreshold", event.walkthroughLineThreshold],
       ["maxFollowups", event.maxFollowups],
-      ["agentPause", event.agentPause],
       ["checkPreset", event.checkPreset],
       ["preferredLanguage", event.preferredLanguage],
       ["strictness", event.strictness],
@@ -380,6 +437,92 @@ async function applyRemoteSettings(context: vscode.ExtensionContext, event: Sett
     await context.globalState.update(SETTINGS_AT, event.updatedAt);
   } finally {
     suppressSettingsPush = false;
+  }
+}
+
+async function pullSetup(context: vscode.ExtensionContext): Promise<void> {
+  try {
+    const link = await connection(context);
+    if (!link) return;
+    const response = await fetch(localEndpoint(link.endpoint) + "/v1/setup", {
+      headers: { Authorization: "Bearer " + link.token },
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!response.ok) return;
+    const body = await response.json() as { setup?: Record<string, unknown> | null };
+    const setup = body.setup;
+    if (setup && typeof setup.updatedAt === "number") {
+      const applied = context.globalState.get<number>(SETUP_AT) ?? 0;
+      if (setup.updatedAt > applied) {
+        const remote: SettingsEvent = {
+          schemaVersion: 1,
+          type: "settings.updated",
+          eventId: "settings",
+          installationId: "setup",
+          occurredAt: setup.updatedAt,
+          updatedAt: setup.updatedAt,
+          enabled: setup.enabled === true,
+          charThreshold: Number(setup.charThreshold) || 200,
+          minAnswerLength: Number(setup.minAnswerLength) || 15,
+          provider: String(setup.provider ?? "openai"),
+          model: String(setup.model ?? ""),
+          gradingMode: String(setup.gradingMode ?? "free-text"),
+          nonCriticalPassFraction: Number(setup.nonCriticalPassFraction) || 0.5,
+          maxFollowups: Number(setup.maxFollowups) || 3,
+          checkPreset: String(setup.checkPreset ?? "standard"),
+          preferredLanguage: String(setup.preferredLanguage ?? ""),
+          strictness: String(setup.strictness ?? "standard"),
+          examDate: String(setup.examDate ?? ""),
+          interviewDate: String(setup.interviewDate ?? ""),
+        };
+        if (isSettingsEvent(remote)) await applyRemoteSettings(context, remote);
+        if (setup.installHooks === true) {
+          await vscode.commands.executeCommand("comprehensionGuard.installAgentHooks");
+        }
+        await context.globalState.update(SETUP_AT, setup.updatedAt);
+      }
+    }
+    const secrets = await fetch(localEndpoint(link.endpoint) + "/v1/setup/secrets", {
+      headers: { Authorization: "Bearer " + link.token },
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!secrets.ok) return;
+    const payload = await secrets.json() as { keys?: Record<string, unknown> };
+    const { setApiKey } = await import("../secrets.js");
+    for (const provider of ["openai", "anthropic", "gemini"] as const) {
+      const key = payload.keys?.[provider];
+      if (typeof key === "string" && key.trim()) await setApiKey(context, provider, key.trim());
+    }
+  } catch {
+    // The next flush tries again.
+  }
+}
+
+export async function pushProviderKey(context: vscode.ExtensionContext, provider: string, key: string): Promise<void> {
+  try {
+    const link = await connection(context);
+    if (!link) return;
+    await fetch(localEndpoint(link.endpoint) + "/v1/setup/key", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + link.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ provider, key }),
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
+    });
+  } catch {
+    // The key is already in Secret Storage. The next setup save can retry.
+  }
+}
+
+export async function dashboardSetupFinished(): Promise<boolean> {
+  try {
+    const raw = await fs.readFile(path.join(os.homedir(), ".drawbridge", "setup.json"), "utf8");
+    const setup = JSON.parse(raw) as { completed?: unknown; skipped?: unknown };
+    return setup.completed === true || setup.skipped === true;
+  } catch {
+    return false;
   }
 }
 
@@ -428,9 +571,14 @@ export async function recordPrepSet(
 }
 
 export function registerDashboardSync(context: vscode.ExtensionContext): void {
-  const retry = () => { if (enabled()) void flush(context).catch(() => {}); };
+  const retry = () => {
+    if (!enabled()) return;
+    void flush(context).catch(() => {});
+    void syncCommits(context).catch(() => {});
+  };
   let announced = false;
   const pair = () => {
+    if (!enabled()) return;
     void tryAutoPairDesktop(context).then((result) => {
       if (result === "connected" && !announced) {
         announced = true;
@@ -439,6 +587,7 @@ export function registerDashboardSync(context: vscode.ExtensionContext): void {
     }).catch(() => {});
   };
   pair();
+  void syncCommits(context).catch(() => {});
   const timer = setInterval(() => { retry(); pair(); }, 15000);
   context.subscriptions.push({ dispose: () => clearInterval(timer) });
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {

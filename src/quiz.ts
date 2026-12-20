@@ -1,7 +1,7 @@
 import * as os from "node:os";
 import * as vscode from "vscode";
 import { aggregate, gradeMcq, gradeOrdering, runPreChecks } from "./decision";
-import { generateQuestion, getJudgeConfigId, judge, providerNeedsApiKey } from "./llm";
+import { allowedKindsForPreset, fallbackKindForPreset, generateQuestion, getJudgeConfigId, judge, providerNeedsApiKey, safeJudgeFeedback } from "./llm";
 import { getApiKey } from "./secrets";
 import {
   getGradingMode,
@@ -107,7 +107,7 @@ function demoQuestion(): GeneratedQuestion | undefined {
 /** Long enough to see the correct-answer screen, short enough that the code is not held. */
 const PASS_HOLD_MS = 400;
 
-type GateMeta = {
+export type GateMeta = {
   source?: AttemptSource;
   filePath?: string;
   recall?: boolean;
@@ -115,6 +115,8 @@ type GateMeta = {
   groupId?: string;
   shape?: "general" | "chunk";
   topic?: string;
+  /** 1-based question index and total questions in this change. */
+  progress?: { index: number; total: number };
   editor?: vscode.TextEditor;
   range?: vscode.Range;
   lock?: DocumentLock;
@@ -133,10 +135,11 @@ export function beginQuestion(
   language: string,
   kind?: GeneratedQuestion["kind"],
   _filePath?: string,
+  preset?: string,
 ): Promise<GeneratedQuestion> {
   const provider = getProvider();
-  // A requested kind is the question tree-sitter asked for. Ordering and debug
-  // still use a non-free-text mode so the free-text rubric retry cannot replace them.
+  // A requested kind is fixed by the caller. Otherwise the model chooses a kind
+  // allowed by the preset. With no preset, the saved grading mode is used.
   const mode = kind === "free-text" ? "free-text" : kind ? "multiple-choice" : getGradingMode();
   return (async () => {
     const scripted = demoQuestion();
@@ -144,6 +147,26 @@ export function beginQuestion(
     const key = providerNeedsApiKey(provider) ? await getApiKey(context, provider) : "local";
     if (!key?.trim()) {
       throw Object.assign(new Error("missing-key"), { code: "missing-key" });
+    }
+    if (!kind && preset) {
+      try {
+        return await generateQuestion({
+          context,
+          snippet,
+          language,
+          mode,
+          allowedKinds: allowedKindsForPreset(preset),
+        });
+      } catch {
+        const fallback = fallbackKindForPreset(preset);
+        return generateQuestion({
+          context,
+          snippet,
+          language,
+          mode: fallback === "free-text" ? "free-text" : "multiple-choice",
+          kind: fallback,
+        });
+      }
     }
     return generateQuestion({ context, snippet, language, mode, kind });
   })();
@@ -199,7 +222,7 @@ async function runComprehensionGateBody(
 
   const mode = getGradingMode();
   const lang = language ?? "";
-  const view = createQuizPanel(snippet, lang, context.extensionUri);
+  const view = createQuizPanel(snippet, lang, context.extensionUri, meta?.progress);
   let nextAction = waitForQuizAction(view);
   const prepared = meta?.prepared ?? beginQuestion(context, snippet, lang, meta?.kind, meta?.filePath);
   const raced = await Promise.race([
@@ -665,8 +688,7 @@ async function runComprehensionGateBody(
       }
 
       followups += 1;
-      lastFeedback =
-        "Not quite. Look at the part of the code the question asks about and describe what it does. The answer is not shown.";
+      lastFeedback = missFeedback(question, res.verdicts, res.feedback);
 
       if (followups <= maxFollowups) {
         view.showFeedback({
@@ -726,10 +748,15 @@ export async function runSession(
   if (input.questions.length === 0) {
     return false;
   }
-  const view = createQuizPanel(input.snippet, input.language ?? "", context.extensionUri);
+  const view = createQuizPanel(input.snippet, input.language ?? "", context.extensionUri, {
+    index: 1,
+    total: input.questions.length,
+  });
   const groupId = input.groupId ?? newDashboardCheckId();
   let failed = false;
+  let questionIndex = 0;
   for (const question of input.questions) {
+    questionIndex += 1;
     const checkId = newDashboardCheckId();
     const saveUnscored = async (outcome: "bypass" | "explained" | "ungraded", feedback = "") => {
       const record: AttemptRecord = {
@@ -765,7 +792,7 @@ export async function runSession(
         judgeConfigId: record.judgeConfigId,
       });
     };
-    view.showQuestion(question);
+    view.showQuestion(question, { index: questionIndex, total: input.questions.length });
     const action = await waitForQuizAction(view);
     if (action.type === "cancel") {
       await saveUnscored("ungraded", "Check closed before grading.");
@@ -785,6 +812,7 @@ export async function runSession(
     let score = 0;
     let misconception = "";
     let missed: { text: string; evidence?: string }[] = [];
+    let failMessage = FALLBACK_MISS;
     if (question.kind === "multiple-choice") {
       passed = gradeMcq(question, action.selectedIndex ?? -1);
       score = passed ? 1 : 0;
@@ -833,6 +861,9 @@ export async function runSession(
       if (res.kind === "decided") {
         passed = aggregate(question.criteria, res.verdicts, getNonCriticalPassFraction()).outcome === "pass";
         misconception = res.misconception ?? "";
+        if (!passed) {
+          failMessage = missFeedback(question, res.verdicts, res.feedback);
+        }
       } else {
         ungraded = true;
         passed = false;
@@ -884,7 +915,15 @@ export async function runSession(
       filePath: record.filePath,
       question: question.question,
       studentAnswer: answer,
-      feedback: ungraded ? "Grader could not decide." : passed ? "Correct." : "Not quite.",
+      feedback: ungraded
+        ? "Grader could not decide."
+        : passed
+          ? "Correct."
+          : missed.length > 0
+            ? missed.map((item) => item.text).join(" ")
+            : question.kind === "free-text"
+              ? failMessage
+              : "Not quite.",
       misconception: passed || ungraded ? "" : misconception,
       askedForExplanation: false,
       explanation: "",
@@ -897,7 +936,9 @@ export async function runSession(
           ? "Grading failed, so this answer was not scored."
           : missed.length > 0
             ? missed.map((item) => item.text).join(" ")
-            : "Not quite. The next question is coming, or try to remember this one.",
+            : question.kind === "free-text"
+              ? failMessage
+              : "Not quite. The next question is coming, or try to remember this one.",
         missed,
         passed: false,
       });
@@ -1058,6 +1099,26 @@ function mapCriterionResults(
   return verdicts.map((v) => ({ id: v.id, verdict: v.verdict }));
 }
 
+const FALLBACK_MISS =
+  "Not quite. Look at the part of the code the question asks about and describe what it does. The answer is not shown.";
+
+function missFeedback(
+  question: GeneratedQuestion,
+  verdicts: CriterionVerdict[],
+  feedback?: string,
+): string {
+  const safe = safeJudgeFeedback(feedback ?? "", question);
+  if (safe) {
+    return safe;
+  }
+  const failed = new Set(verdicts.filter((item) => item.verdict === "fail").map((item) => item.id));
+  const hints = question.criteria
+    .filter((criterion) => failed.has(criterion.id))
+    .map((criterion) => criterion.hint?.trim() ?? "")
+    .filter((hint) => hint.length > 0);
+  return hints.length > 0 ? hints.join(" ") : FALLBACK_MISS;
+}
+
 /**
  * Deterministic min-length gate, shown in the same webview as the LLM quiz.
  * Used when there is no API key or question generation fails.
@@ -1072,7 +1133,7 @@ async function fallbackGate(
   meta?: GateMeta,
 ): Promise<boolean> {
   const minAnswerLength = getMinAnswerLength();
-  const view = existing ?? createQuizPanel(snippet, language ?? "", extensionUri);
+  const view = existing ?? createQuizPanel(snippet, language ?? "", extensionUri, meta?.progress);
   let usePending = pending !== undefined;
   const prompt = "Local explanation check (not graded): What does this code do? Explain it in your own words to insert it.";
   const recordFallback = async (

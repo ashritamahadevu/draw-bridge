@@ -22,8 +22,8 @@ export type CodeChunk = {
   startLine: number;
   endLine: number;
   fact: UnitFact;
-  /** Question type chosen by the tree-sitter plan for this unit. */
-  questionType: QuestionType;
+  /** Unset. The model chooses the question kind. */
+  questionType?: QuestionType;
 };
 
 export type PlannedCheck = {

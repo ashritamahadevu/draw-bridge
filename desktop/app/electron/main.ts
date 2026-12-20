@@ -14,13 +14,42 @@ const rendererURL = pathToFileURL(rendererPath).href;
 const updateCheckIntervalMs = 4 * 60 * 60 * 1000;
 let window: BrowserWindow | null = null;
 let latestUpdate: UpdateStatus | null = null;
-const demoScenarios = !app.isPackaged;
+const demoScenarios = false;
 const client = DashboardClient.fromEnvironment({ demoScenarios });
 let backendProcess: ChildProcess | null = null;
 
 function backendScript(): string {
   if (app.isPackaged) return path.join(process.resourcesPath, "dashboard-backend.cjs");
   return path.join(__dirname, "..", "..", "..", "dist", "dashboard-backend.cjs");
+}
+
+const CLI_LOGIN: Record<string, string> = {
+  "claude-cli": "claude auth login",
+  "cursor-cli": "agent login",
+  "codex-cli": "codex login",
+  "gemini-cli": "gemini auth login",
+  "copilot-cli": "copilot auth login",
+};
+
+function openCliLogin(provider: string): { ok: true; data: null } | { ok: false; error: string } {
+  const command = CLI_LOGIN[provider];
+  if (!command) return { ok: false, error: "That provider does not use a CLI login." };
+  try {
+    if (process.platform === "win32") {
+      spawn("cmd.exe", ["/c", "start", "DrawBridge sign-in", "powershell.exe", "-NoExit", "-Command", command], {
+        detached: true, stdio: "ignore", windowsHide: false,
+      }).unref();
+    } else if (process.platform === "darwin") {
+      spawn("osascript", ["-e", `tell application "Terminal" to do script "${command}"`], {
+        detached: true, stdio: "ignore",
+      }).unref();
+    } else {
+      spawn("x-terminal-emulator", ["-e", command], { detached: true, stdio: "ignore" }).unref();
+    }
+    return { ok: true, data: null };
+  } catch {
+    return { ok: false, error: "The sign-in terminal did not open." };
+  }
 }
 
 function portOpen(port: number): Promise<boolean> {
@@ -36,16 +65,35 @@ function portOpen(port: number): Promise<boolean> {
   });
 }
 
+async function dashboardAnswers(port: number): Promise<boolean> {
+  try {
+    const response = await fetch("http://127.0.0.1:" + port + "/v1/status", { signal: AbortSignal.timeout(800) });
+    return response.status === 401 || response.status === 200;
+  } catch {
+    return false;
+  }
+}
+
+async function freePort(start: number): Promise<number> {
+  for (let port = start; port < start + 20; port++) {
+    if (!(await portOpen(port))) return port;
+  }
+  return start;
+}
+
 async function ensureBackend(): Promise<void> {
-  const port = Number(process.env.DRAWBRIDGE_PORT ?? 43821);
-  if (!Number.isInteger(port) || port < 1 || port > 65535 || await portOpen(port)) return;
+  const preferred = Number(process.env.DRAWBRIDGE_PORT ?? 43821);
+  if (!Number.isInteger(preferred) || preferred < 1 || preferred > 65535) return;
+  if (await dashboardAnswers(preferred)) return;
+  const port = await freePort(preferred);
   const script = backendScript();
   if (!fs.existsSync(script)) return;
   backendProcess = spawn(process.execPath, [script], {
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: "1",
-      DRAWBRIDGE_DEMO_SCENARIOS: app.isPackaged ? "" : "1",
+      DRAWBRIDGE_PORT: String(port),
+      DRAWBRIDGE_DEMO_SCENARIOS: "",
     },
     stdio: "ignore",
     windowsHide: true,
@@ -144,6 +192,8 @@ if (!app.requestSingleInstanceLock()) {
       trusted(event) ? client.readProjects() : { ok: false, error: "Untrusted dashboard request." });
     ipcMain.handle("dashboard:history", (event, pagination: unknown) =>
       trusted(event) ? client.readHistory(pagination) : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:commits", (event, projectId: unknown) =>
+      trusted(event) && (projectId === undefined || typeof projectId === "string") ? client.readCommits(projectId) : { ok: false, error: "Untrusted dashboard request." });
     ipcMain.handle("dashboard:status", event =>
       trusted(event) ? client.readStatus() : { ok: false, error: "Untrusted dashboard request." });
     ipcMain.handle("dashboard:rank", event =>
@@ -172,6 +222,22 @@ if (!app.requestSingleInstanceLock()) {
       trusted(event) ? client.readSettings() : { ok: false, error: "Untrusted dashboard request." });
     ipcMain.handle("dashboard:settings-write", (event, body: unknown) =>
       trusted(event) ? client.writeSettings(body as never) : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:setup", event =>
+      trusted(event) ? client.readSetup() : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:setup-write", (event, body: unknown) =>
+      trusted(event) ? client.writeSetup(body) : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:setup-key", (event, body: unknown) =>
+      trusted(event) ? client.writeSetupKey(body) : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:setup-cli", (event, provider: unknown) =>
+      trusted(event) && typeof provider === "string" ? client.probeCli(provider) : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:setup-ollama", event =>
+      trusted(event) ? client.probeOllama() : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:setup-hooks", event =>
+      trusted(event) ? client.installHooks() : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:setup-cli-login", (event, provider: unknown) => {
+      if (!trusted(event) || typeof provider !== "string") return { ok: false, error: "Untrusted dashboard request." };
+      return openCliLogin(provider);
+    });
     ipcMain.handle("dashboard:license", event =>
       trusted(event) ? client.readLicense() : { ok: false, error: "Untrusted dashboard request." });
     ipcMain.handle("dashboard:license-refresh", event =>

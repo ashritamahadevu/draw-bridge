@@ -10,7 +10,7 @@ import { warmParsers } from "./sizing/parser";
 import { clearApiKey, setApiKey } from "./secrets";
 import { dueConcepts, getMastery, getProfile, saveProfile } from "./memory/remember";
 import { showUnderstandingMapFor } from "./mapPanel";
-import { buildPrepSet, offerLoginRecall, resumeWalkthrough, startRecall } from "./walkthrough";
+import { buildPrepSet, offerLoginRecall, startRecall } from "./walkthrough";
 import { parseRecallTopic } from "./dashboard/recallLink";
 import { deleteCodeIndex, indexFile, indexWorkspace, searchCode } from "./memory/rag";
 import { retrievability } from "./memory/scheduler";
@@ -19,7 +19,7 @@ import { hasFeature } from "./license/entitlement";
 import { manageSubscription, offerUpgrade, refreshLicense, signInToSubscription } from "./license/session";
 import { getStats } from "./store";
 import { registerDogfoodReport } from "./dogfoodReport";
-import { registerDashboardSync } from "./dashboard/service";
+import { pushProviderKey, registerDashboardSync } from "./dashboard/service";
 import {
   getProvider,
   isEnabled,
@@ -65,7 +65,6 @@ export function activate(context: vscode.ExtensionContext): void {
   registerEditGuard(context);
   registerDogfoodReport(context);
   warmParsers();
-  void resumeWalkthrough(context);
   void offerLoginRecall(context);
 
   // Toggle on/off.
@@ -132,6 +131,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         await setApiKey(context, provider, key.trim());
+        await pushProviderKey(context, provider, key.trim());
         vscode.window.showInformationMessage(
           "Comprehension Guard: API key saved for " + provider + ".",
         );

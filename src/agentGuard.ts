@@ -17,7 +17,6 @@ import {
   isFreshEvent,
   isIgnoredCodePath,
   looksBinary,
-  looksLikeAgentInvocation,
   normPath,
   parseConfigText,
   planHookInstall,
@@ -41,17 +40,15 @@ import {
   markEditorGate,
   releasePath,
 } from "./gateLock";
-import { recordFileEdges } from "./dashboard/service";
-import { checkShapeFor, collapseEdits, modelKindFor, planForEdits, reviewTargets, type CodeChunk } from "./heldReview";
+import { dashboardSetupFinished, recordFileEdges } from "./dashboard/service";
+import { checkShapeFor, collapseEdits, planForEdits, reviewTargets, type CodeChunk } from "./heldReview";
 import { beginQuestion, runComprehensionGate } from "./quiz";
-import { getMastery, getProfile } from "./memory/remember";
+import { readLearnerPreferences, saveCheckPreset } from "./learnerPrefs";
+import { chooseCheckPreset } from "./quizPanel";
 import { analyzeFiles, fileEdges } from "./sizing/analyze";
 import type { LearnerPreferences } from "./sizing/chunkPolicy";
-import { pauseSessionId, type PauseWire } from "./sizing/pauseSession";
-import type { CheckPreset } from "./sizing/types";
-import { offerWalkthrough } from "./walkthrough";
-import { getCharThreshold, isEnabled, setBypassArmed, setQuizActive, state, wantsWalkthrough } from "./state";
-import { effectiveStrictness, hasFeature } from "./license/entitlement";
+import { type PauseWire } from "./sizing/pauseSession";
+import { getCharThreshold, isEnabled, setQuizActive, state } from "./state";
 
 /**
  * Quizzes code written by Claude Code, Codex, the Cursor agent, or Gemini CLI.
@@ -61,10 +58,6 @@ import { effectiveStrictness, hasFeature } from "./license/entitlement";
  * Open files also get a fallback for large disk changes that did not come
  * from the focused editor. A burst of many files (git checkout, pull) is ignored.
  */
-
-const QUIET_BATCH_MS = 700;
-/** Claude Code writes the next file about 1.4–1.8s later, so a session stays open longer. */
-const SESSION_BATCH_MS = 2500;
 
 /** Quiet time after the agent's last tool call before the held code is checked. */
 const REVIEW_SETTLE_MS = 1200;
@@ -76,126 +69,16 @@ type PendingDiskEdit = {
   snippet: string;
 };
 
-type QueuedEdit = AgentEdit & { key: string; lineCount: number; group: string };
-
 let activeContext: vscode.ExtensionContext | undefined;
 
 export function registerAgentGuard(context: vscode.ExtensionContext): void {
   activeContext = context;
   const home = resolveGuardHome(process.env.COMPREHENSION_GUARD_HOME, os.homedir());
-  const queue: QueuedEdit[] = [];
   const pending = new Map<string, PendingDiskEdit>();
   let flushTimer: ReturnType<typeof setTimeout> | undefined;
-  let batchTimer: ReturnType<typeof setTimeout> | undefined;
   let reviewTimer: ReturnType<typeof setTimeout> | undefined;
   let reviewActive = false;
   const reviewQueue: AgentEdit[] = [];
-  let draining = false;
-
-  const enqueue = (edit: AgentEdit, group = ""): void => {
-    const lineCount = edit.snippet.split(/\r?\n/).length;
-    const snippet = quizSnippet(edit.snippet);
-    if (snippet.length < getCharThreshold() || looksBinary(snippet)) {
-      return;
-    }
-    if (isIgnoredCodePath(edit.filePath)) {
-      return;
-    }
-    if (
-      isCoveredByEditorGate(edit.filePath, snippet) ||
-      isCoveredByEditorGate(edit.filePath, edit.snippet)
-    ) {
-      return;
-    }
-    const key = normPath(edit.filePath) + "\0" + snippet;
-    if (queue.some((item) => item.key === key)) {
-      return;
-    }
-    if (heldKeys.has(key)) {
-      void revertEdit(edit);
-      return;
-    }
-    holdPath(edit.filePath);
-    queue.push({ ...edit, snippet, key, lineCount, group });
-    if (batchTimer) {
-      clearTimeout(batchTimer);
-    }
-    const wait = group && !group.startsWith("default\0") ? SESSION_BATCH_MS : QUIET_BATCH_MS;
-    batchTimer = setTimeout(() => void drain(), wait);
-  };
-
-  const drain = async (): Promise<void> => {
-    if (draining) {
-      return;
-    }
-    draining = true;
-    try {
-      while (queue.length > 0) {
-        while (state.processing) {
-          await delay(40);
-        }
-        const group = queue[0].group;
-        const batch: QueuedEdit[] = [];
-        for (let i = 0; i < queue.length; ) {
-          if (queue[i].group === group) {
-            batch.push(queue.splice(i, 1)[0]);
-          } else {
-            i += 1;
-          }
-        }
-        const lines = batch.reduce((count, edit) => count + edit.lineCount, 0);
-        const files = new Set(batch.map((edit) => normPath(edit.filePath))).size;
-        if (!readAgentPause() && wantsWalkthrough(files, lines)) {
-          for (const edit of batch) {
-            releasePath(edit.filePath);
-          }
-          void offerWalkthrough(context, batch).catch(() => undefined);
-          continue;
-        }
-        for (const edit of batch) {
-          try {
-            await persistHeld(home, edit);
-            await revertEdit(edit);
-          } catch {
-            // The quiz still runs. The in-memory edit is the copy we can write back.
-          }
-        }
-        for (const edit of batch) {
-          if (readAgentPause() && isCoveredByEditorGate(edit.filePath, edit.snippet)) {
-            releasePath(edit.filePath);
-            continue;
-          }
-          await runAgentQuiz(context, edit, home);
-        }
-      }
-    } finally {
-      draining = false;
-      if (queue.length > 0 && !state.processing) {
-        void drain();
-      }
-    }
-  };
-
-  const onHook = (body: unknown): void => {
-    if (!isEnabled() || !acceptIncoming(body)) {
-      return;
-    }
-    const edits = editsFromHookEnvelope(body, {
-      readFile: readOptional,
-      readSnapshot: (absPath) => readSnapshot(home, absPath),
-    });
-    const group = hookGroup(body);
-    for (const edit of edits) {
-      const open = findOpen(edit.filePath);
-      const baseline = edit.restore
-        ? undefined
-        : open?.isDirty
-          ? open.getText()
-          : acceptedText(edit.filePath);
-      const prepared = withBaseline(edit, baseline);
-      enqueue(prepared, group);
-    }
-  };
 
   const scheduleReview = (): void => {
     if (reviewTimer) {
@@ -235,6 +118,14 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
       holdPath(edit.filePath);
     }
     try {
+      const chosen = await chooseCheckPreset(context.extensionUri, readPreferences().preset);
+      if (!chosen) {
+        for (const edit of batch) {
+          await revertEdit(edit);
+        }
+        return;
+      }
+      await saveCheckPreset(chosen);
       const preferences = readPreferences();
       const planned = await planForEdits(batch, preferences);
       const linked = await analyzeFiles(batch.map((edit) => ({
@@ -286,15 +177,11 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
     if (!hookTargetsWorkspace(body, workspaceRoots())) {
       return;
     }
-    if (!readAgentPause()) {
-      onHook(body);
-      return;
-    }
     collectReview(body);
   };
 
   const transport = startTransport(home, acceptHook, async (body) => {
-    if (!readAgentPause() || !isEnabled()) {
+    if (!isEnabled()) {
       return continueWire();
     }
     if (!hookTargetsWorkspace(body, workspaceRoots())) {
@@ -342,19 +229,7 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
         noteAccepted(item.fsPath, item.current);
         continue;
       }
-      if (readAgentPause()) {
-        reviewQueue.push({
-          agent: "disk",
-          filePath: item.fsPath,
-          snippet: item.snippet,
-          hunks: [],
-          restore: { previous: item.previous, next: item.current },
-          next: item.current,
-        });
-        scheduleReview();
-        continue;
-      }
-      enqueue({
+      reviewQueue.push({
         agent: "disk",
         filePath: item.fsPath,
         snippet: item.snippet,
@@ -362,6 +237,7 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
         restore: { previous: item.previous, next: item.current },
         next: item.current,
       });
+      scheduleReview();
     }
   };
 
@@ -400,16 +276,16 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
       if (flushTimer) {
         clearTimeout(flushTimer);
       }
-      if (batchTimer) {
-        clearTimeout(batchTimer);
-      }
       if (reviewTimer) {
         clearTimeout(reviewTimer);
       }
     },
   });
 
-  void offerHeldEdits(home, enqueue);
+  void offerHeldEdits(home, (edit) => {
+    reviewQueue.push(edit);
+    scheduleReview();
+  });
 }
 
 function workspaceRoots(): string[] {
@@ -479,23 +355,10 @@ async function offerHeldEdits(
     return;
   }
   for (const edit of edits) {
-    enqueue(edit, "held");
+    enqueue(edit);
   }
 }
 
-function hookGroup(body: unknown): string {
-  const session = pauseSessionId(body);
-  const record = body && typeof body === "object" ? body as Record<string, unknown> : {};
-  const payload = record.payload && typeof record.payload === "object"
-    ? record.payload as Record<string, unknown>
-    : record;
-  const prompt = typeof payload.prompt_id === "string"
-    ? payload.prompt_id
-    : typeof payload.promptId === "string"
-      ? payload.promptId
-      : "";
-  return session + "\0" + prompt;
-}
 
 function observeDocument(
   event: vscode.TextDocumentChangeEvent,
@@ -648,8 +511,9 @@ async function runGeneralReview(
       context,
       item.code,
       languageFromPath(item.filePath),
-      chunks && chunks.length > 0 ? modelKindFor(chunks[index].questionType) : undefined,
+      undefined,
       item.filePath,
+      readPreferences().preset,
     ),
   );
   for (const edit of held) {
@@ -668,6 +532,7 @@ async function runGeneralReview(
       shape: "general",
       groupId,
       topic: topicOf(chunks?.[index]),
+      progress: { index: index + 1, total: asked.length },
     });
     if (!passed) {
       return;
@@ -698,8 +563,9 @@ async function runChunkReview(
       context,
       target.code,
       languageFromPath(target.filePath),
-      modelKindFor(chunks[index].questionType),
+      undefined,
       target.filePath,
+      readPreferences().preset,
     ),
   );
   try {
@@ -731,6 +597,7 @@ async function runChunkReview(
         shape: "chunk",
         groupId,
         topic: topicOf(chunks[index]),
+        progress: { index: index + 1, total: targets.length },
       });
       if (!passed) {
         for (const lock of locks.values()) {
@@ -762,135 +629,6 @@ function lineRange(document: vscode.TextDocument, startLine: number, endLine: nu
   const start = Math.max(0, startLine - 1);
   const end = Math.min(document.lineCount - 1, Math.max(start, endLine - 1));
   return new vscode.Range(new vscode.Position(start, 0), document.lineAt(end).range.end);
-}
-
-async function runAgentQuiz(
-  context: vscode.ExtensionContext,
-  edit: AgentEdit,
-  home: string,
-): Promise<void> {
-  const open = findOpen(edit.filePath);
-  const buffer = open?.getText();
-  const disk = await readText(edit.filePath);
-  let landed = disk ?? buffer;
-  if (edit.restore && landed !== undefined && equivalentText(landed, edit.restore.previous)) {
-    landed = edit.restore.next;
-  }
-  const baseline = open?.isDirty && buffer !== undefined && landed !== undefined && !equivalentText(buffer, landed)
-    ? buffer
-    : acceptedText(edit.filePath);
-  const prepared = prepareHeldEdit(edit, landed, baseline);
-  const added = prepared.restore
-    ? diffAddedText(prepared.restore.previous, prepared.restore.next)
-    : "";
-  if (looksLikeAgentInvocation(prepared.snippet) || looksLikeAgentInvocation(added)) {
-    // The terminal command landed in the file. Remove it and wait for generated code.
-    if (prepared.restore && looksLikeAgentInvocation(added)) {
-      await revertEdit(prepared);
-    }
-    releasePath(edit.filePath);
-    return;
-  }
-  const snippet = quizSnippet(prepared.snippet);
-  if (!isEnabled() || snippet.length < getCharThreshold()) {
-    releasePath(edit.filePath);
-    return;
-  }
-  if (isCoveredByEditorGate(edit.filePath, snippet)) {
-    releasePath(edit.filePath);
-    return;
-  }
-  if (state.bypassArmed) {
-    setBypassArmed(false);
-    await rememberFile(edit.filePath);
-    await clearHeld(home, edit.filePath);
-    releasePath(edit.filePath);
-    return;
-  }
-
-  markEditorGate(edit.filePath, snippet);
-  state.suppressEditGuard = true;
-  state.processing = true;
-  const questionPromise = beginQuestion(
-    context,
-    snippet,
-    languageFromPath(edit.filePath),
-    undefined,
-    edit.filePath,
-  );
-  let release: (() => void) | undefined;
-  let released = false;
-  const unlock = (): void => {
-    if (!released) {
-      released = true;
-      release?.();
-    }
-  };
-  try {
-    void vscode.window.setStatusBarMessage(
-      "Comprehension Guard: checking code from " + agentLabel(edit.agent) + ".",
-      4000,
-    );
-    // The batch revert already ran. Revert again only if the agent text is still in the file.
-    const alreadyHeld = prepared.restore !== undefined && (
-      (disk !== undefined && equivalentText(disk, prepared.restore.previous)) ||
-      (buffer !== undefined && equivalentText(buffer, prepared.restore.previous))
-    );
-    const withheld = alreadyHeld || await revertEdit(prepared);
-    let language: string | undefined;
-    try {
-      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(edit.filePath));
-      language = doc.languageId;
-      await vscode.window.showTextDocument(doc, {
-        preview: false,
-        preserveFocus: false,
-      });
-      release = lockDocument(doc).release;
-    } catch {
-      language = undefined;
-    }
-    const passed = await runComprehensionGate(snippet, context, language, {
-      source: "agent",
-      filePath: edit.filePath,
-      prepared: questionPromise,
-      shape: "general",
-      groupId: crypto.randomUUID(),
-    });
-    unlock();
-    if (passed) {
-      const inserted = await applyHeldEdit(prepared);
-      if (inserted) {
-        await clearHeld(home, edit.filePath);
-      } else {
-        void vscode.window.showWarningMessage(
-          "Comprehension Guard: the check was passed, but the generated code could not be written into the file.",
-        );
-      }
-    } else if (!withheld) {
-      const reverted = await revertEdit(prepared);
-      if (!reverted) {
-        await rememberFile(edit.filePath);
-        void vscode.window.showWarningMessage(
-          "Comprehension Guard: the check did not pass, but the file had already changed again so it was left as-is.",
-        );
-      } else {
-        await clearHeld(home, edit.filePath);
-      }
-    } else if (prepared.restore) {
-      noteAccepted(edit.filePath, prepared.restore.previous);
-      await clearHeld(home, edit.filePath);
-    }
-  } catch {
-    unlock();
-    void vscode.window.showWarningMessage(
-      "Comprehension Guard: the check stopped early. The generated code is still held and was not written into the file.",
-    );
-  } finally {
-    state.processing = false;
-    await delay(150);
-    state.suppressEditGuard = false;
-    releasePath(edit.filePath);
-  }
 }
 
 /** Writes the generated code into the file after a pass or Bypass. */
@@ -989,6 +727,16 @@ async function replaceDocument(doc: vscode.TextDocument, text: string): Promise<
 }
 
 async function offerHookSetup(context: vscode.ExtensionContext, home: string): Promise<void> {
+  if (!(await dashboardSetupFinished())) {
+    const choice = await vscode.window.showInformationMessage(
+      "Comprehension Guard: open the DrawBridge dashboard first and finish setup. The extension will pick up the provider, key, and hooks after that.",
+      "Install hooks",
+    );
+    if (choice === "Install hooks") {
+      await installAgentHooks(context, home);
+    }
+    return;
+  }
   const claude = readConfig(path.join(home, ".claude", "settings.json"));
   const dir = guardDirectory(home);
   const scriptsPresent = fs.existsSync(path.join(dir, "notify.js")) && fs.existsSync(path.join(dir, "pause.js"));
@@ -1226,39 +974,8 @@ function continueWire(): PauseWire {
   return { allow: true, reason: "continue", userMessage: "", agentMessage: "" };
 }
 
-function readAgentPause(): boolean {
-  return vscode.workspace.getConfiguration("comprehensionGuard").get<boolean>("agentPause", true);
-}
-
-function readPreset(): CheckPreset {
-  const value = vscode.workspace.getConfiguration("comprehensionGuard").get<string>("checkPreset", "standard");
-  if (value === "quick" || value === "standard" || value === "deep") {
-    return value;
-  }
-  return "standard";
-}
-
 function readPreferences(): LearnerPreferences {
-  const config = vscode.workspace.getConfiguration("comprehensionGuard");
-  const profile = activeContext ? getProfile(activeContext) : {};
-  const settingLanguage = (config.get<string>("preferredLanguage", "") ?? "").trim();
-  const settingStrict = (config.get<string>("strictness", "") ?? "").trim();
-  const masteryByConcept: Record<string, number> = {};
-  if (activeContext) {
-    for (const row of getMastery(activeContext)) {
-      if (row.concept) {
-        masteryByConcept[row.concept] = row.mastery;
-      }
-    }
-  }
-  return {
-    preset: readPreset(),
-    preferredLanguage: settingLanguage || profile.preferredLanguage,
-    strictness: effectiveStrictness(profile.strictness || settingStrict || "standard", hasFeature("strictness")),
-    examDate: profile.examDate,
-    interviewDate: profile.interviewDate,
-    masteryByConcept,
-  };
+  return readLearnerPreferences(activeContext);
 }
 
 function topicOf(chunk: CodeChunk | undefined): string | undefined {

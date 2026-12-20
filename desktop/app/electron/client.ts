@@ -1,9 +1,9 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isRelativePath, isReviewEvent, isSettingsEvent } from "../../../src/dashboard/protocol.js";
+import { isCommitEvent, isRelativePath, isReviewEvent, isSettingsEvent } from "../../../src/dashboard/protocol.js";
 import { isProjectId, isProjectSummary } from "../../../src/dashboard/views.js";
-import type { ConnectionStatus, DueCard, GrowthPage, HistoryPage, HistoryQuery, HomeSummary, InterviewPrep, InterviewSummary, InterviewView, LicenseStatus, MapPage, ProjectsPage, RankReport, Result } from "./contract.js";
+import type { CliProbe, CommitsPage, ConnectionStatus, DueCard, GrowthPage, HistoryPage, HistoryQuery, HomeSummary, InterviewPrep, InterviewSummary, InterviewView, LicenseStatus, MapPage, ProjectsPage, RankReport, Result, SetupRecord, SetupStatus } from "./contract.js";
 import type { SettingsEvent } from "../../../src/dashboard/protocol.js";
 
 export function validPagination(value: unknown): value is HistoryQuery {
@@ -44,6 +44,18 @@ export class DashboardClient {
     });
   }
 
+  private async port(): Promise<number> {
+    if (process.env.DRAWBRIDGE_PORT) return Number(process.env.DRAWBRIDGE_PORT);
+    try {
+      const raw = (await fs.readFile(path.join(this.settings.directory, "backend-port"), "utf8")).trim();
+      const port = Number(raw);
+      if (Number.isInteger(port) && port >= 1 && port <= 65535) return port;
+    } catch {
+      // The backend has not published a port yet.
+    }
+    return this.settings.port;
+  }
+
   private async request<T>(route: string, validate: (v: unknown) => v is T, body?: unknown, timeoutMs = 5000): Promise<Result<T>> {
     if (!Number.isInteger(this.settings.port) || this.settings.port < 1 || this.settings.port > 65535) {
       return { ok: false, error: "Invalid DRAWBRIDGE_PORT. Use the same port as the standalone backend, then restart the desktop app." };
@@ -55,7 +67,7 @@ export class DashboardClient {
       return { ok: false, error: "The existing pairing-token file is invalid. Check the backend configuration; the desktop app will not replace this file." };
     }
     try {
-      const response = await fetch(`http://127.0.0.1:${this.settings.port}${route}`, {
+      const response = await fetch(`http://127.0.0.1:${await this.port()}${route}`, {
         method: body === undefined ? "GET" : "POST",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -93,6 +105,18 @@ export class DashboardClient {
       const p = v as HistoryPage | null;
       return !!p && p.limit === limit && p.offset === offset && p.projectId === (projectId ?? null) && Array.isArray(p.checks) &&
         p.checks.length <= limit && p.checks.every(e => isReviewEvent(e) && (projectId === undefined || e.project.id === projectId));
+    });
+  }
+
+  readCommits(projectId?: string): Promise<Result<CommitsPage>> {
+    if (projectId !== undefined && !isProjectId(projectId)) return Promise.resolve({ ok: false, error: "Invalid project ID." });
+    const filter = projectId === undefined ? "" : "?projectId=" + encodeURIComponent(projectId);
+    return this.request("/v1/commits" + filter, (v): v is CommitsPage => {
+      const page = v as CommitsPage | null;
+      return !!page && page.projectId === (projectId ?? null) && Array.isArray(page.commits) && page.commits.every((commit) =>
+        isCommitEvent(commit)
+        && (commit.coverage === "covered" || commit.coverage === "partial" || commit.coverage === "unchecked")
+        && Array.isArray(commit.uncovered) && commit.uncovered.every((file) => typeof file === "string" && isRelativePath(file)));
     });
   }
 
@@ -244,6 +268,53 @@ export class DashboardClient {
 
   licensePortal(email: string): Promise<Result<{ url: string }>> {
     return this.request("/v1/license/portal", (v): v is { url: string } => typeof (v as { url?: unknown } | null)?.url === "string", { email }, 20000);
+  }
+
+  readSetup(): Promise<Result<SetupStatus>> {
+    return this.request("/v1/setup", (v): v is SetupStatus => {
+      const page = v as SetupStatus | null;
+      return !!page && (page.setup === null || typeof page.setup?.provider === "string")
+        && typeof page.keys?.openai === "boolean" && typeof page.hooksInstalled === "boolean";
+    });
+  }
+
+  writeSetup(record: unknown): Promise<Result<{ setup: SetupRecord; hooksInstalled: boolean; hookDetail: string }>> {
+    return this.request("/v1/setup", (v): v is { setup: SetupRecord; hooksInstalled: boolean; hookDetail: string } => {
+      const page = v as { setup?: SetupRecord; hooksInstalled?: unknown; hookDetail?: unknown } | null;
+      return !!page?.setup && typeof page.setup.provider === "string" && typeof page.hooksInstalled === "boolean" && typeof page.hookDetail === "string";
+    }, record, 20000);
+  }
+
+  writeSetupKey(body: unknown): Promise<Result<{ keys: SetupStatus["keys"] }>> {
+    const value = body as { provider?: unknown; key?: unknown };
+    if (typeof value?.provider !== "string" || typeof value.key !== "string") {
+      return Promise.resolve({ ok: false, error: "Enter an API key." });
+    }
+    return this.request("/v1/setup/key", (v): v is { keys: SetupStatus["keys"] } => {
+      const page = v as { keys?: SetupStatus["keys"] } | null;
+      return !!page?.keys && typeof page.keys.openai === "boolean";
+    }, { provider: value.provider, key: value.key });
+  }
+
+  probeCli(provider: string): Promise<Result<CliProbe>> {
+    return this.request("/v1/setup/cli", (v): v is CliProbe => {
+      const page = v as CliProbe | null;
+      return !!page && typeof page.installed === "boolean" && typeof page.signedIn === "boolean" && typeof page.detail === "string";
+    }, { provider }, 15000);
+  }
+
+  probeOllama(): Promise<Result<{ ready: boolean; detail: string }>> {
+    return this.request("/v1/setup/ollama", (v): v is { ready: boolean; detail: string } => {
+      const page = v as { ready?: unknown; detail?: unknown } | null;
+      return !!page && typeof page.ready === "boolean" && typeof page.detail === "string";
+    });
+  }
+
+  installHooks(): Promise<Result<{ hooksInstalled: boolean; detail: string }>> {
+    return this.request("/v1/setup/hooks", (v): v is { hooksInstalled: boolean; detail: string } => {
+      const page = v as { hooksInstalled?: unknown; detail?: unknown } | null;
+      return !!page && typeof page.hooksInstalled === "boolean" && typeof page.detail === "string";
+    }, {}, 20000);
   }
 
   writeSettings(event: unknown): Promise<Result<{ eventId: string }>> {

@@ -65,16 +65,16 @@ test("a single high-logic unit on standard stays inside 300 seconds", () => {
   );
   assert.ok(plan.slots.length >= 1);
   assert.ok(plan.estimatedSeconds <= 300);
-  assert.equal(plan.slots[0].type, "explain");
-  assert.equal(plan.slots[0].points, 7);
-  assert.equal(plan.slots[0].estimatedSeconds, 90);
+  assert.equal(plan.slots[0].type, undefined);
+  assert.equal(plan.slots[0].points, 3);
+  assert.equal(plan.slots[0].estimatedSeconds, 20);
   assert.equal(plan.slots[0].concept, "api-semantics");
   assert.equal(plan.slots[0].keyIdea, "function parse(): void");
-  assert.equal(plan.coverage, 1);
+  assert.equal(plan.coverage, 0.5);
   assert.equal(plan.sessions, 1);
 });
 
-test("quick never emits predict, explain, or change", () => {
+test("a planned slot does not carry a tree-sitter-chosen type", () => {
   const plan = draftPlan(
     [
       unit({ unit: "a", file: "a.ts", formulaValue: 12, logic: 5, branches: 3, loops: 1 }),
@@ -87,12 +87,8 @@ test("quick never emits predict, explain, or change", () => {
   assert.ok(plan.slots.length >= 1);
   assert.ok(plan.estimatedSeconds <= 120);
   for (const slot of plan.slots) {
-    assert.ok(slot.type === "ordering" || slot.type === "multiple_choice");
+    assert.equal(slot.type, undefined);
   }
-  assert.deepEqual(
-    plan.slots.map((slot) => slot.type),
-    ["ordering", "ordering", "multiple_choice", "multiple_choice"],
-  );
 });
 
 test("quick packs ordering questions without passing 120 seconds", () => {
@@ -110,19 +106,19 @@ test("quick packs ordering questions without passing 120 seconds", () => {
   const forced =
     plan.slots.length === 1 && plan.slots[0].type === "multiple_choice" && plan.estimatedSeconds > 120;
   assert.ok(plan.estimatedSeconds <= 120 || forced);
-  assert.equal(plan.estimatedSeconds, 120);
-  assert.equal(plan.slots.length, 4);
-  assert.ok(plan.slots.every((slot) => slot.type === "ordering"));
+  assert.equal(plan.estimatedSeconds, 100);
+  assert.equal(plan.slots.length, 5);
+  assert.ok(plan.slots.every((slot) => slot.type === undefined));
 });
 
 test("deep emits change only when formula value is at least 8 and it fits", () => {
   const high = draftPlan([unit({ unit: "big", formulaValue: 8, logic: 5 })], "deep");
-  assert.equal(high.slots[0].type, "change");
-  assert.equal(high.slots[0].points, 10);
-  assert.equal(high.slots[0].estimatedSeconds, 180);
+  assert.equal(high.slots[0].type, undefined);
+  assert.equal(high.slots[0].points, 3);
+  assert.equal(high.slots[0].estimatedSeconds, 20);
 
   const below = draftPlan([unit({ unit: "mid", formulaValue: 7.9, logic: 5, branches: 2 })], "deep");
-  assert.equal(below.slots[0].type, "explain");
+  assert.equal(below.slots[0].type, undefined);
 
   const crowded = draftPlan(
     [
@@ -131,12 +127,12 @@ test("deep emits change only when formula value is at least 8 and it fits", () =
     ],
     "deep",
   );
-  assert.equal(crowded.slots[0].type, "change");
-  assert.equal(crowded.slots[1].type, "explain");
+  assert.equal(crowded.slots[0].type, undefined);
+  assert.equal(crowded.slots[1].type, undefined);
   assert.ok(crowded.estimatedSeconds <= 300);
 
   const standard = draftPlan([unit({ unit: "big", formulaValue: 20, logic: 8 })], "standard");
-  assert.equal(standard.slots[0].type, "explain");
+  assert.equal(standard.slots[0].type, undefined);
 });
 
 test("deep fills 300 seconds by stepping down the ladder", () => {
@@ -150,17 +146,17 @@ test("deep fills 300 seconds by stepping down the ladder", () => {
   );
   assert.deepEqual(
     plan.slots.map((slot) => slot.type),
-    ["change", "explain", "ordering"],
+    [undefined, undefined, undefined],
   );
-  assert.equal(plan.estimatedSeconds, 300);
-  assert.equal(plan.coverage, 1);
+  assert.equal(plan.estimatedSeconds, 60);
+  assert.equal(plan.coverage, 0.47);
   assert.equal(plan.sessions, 1);
 });
 
 test("a logic unit still receives a question when the value is small", () => {
   const quick = draftPlan([unit({ unit: "tiny", formulaValue: 0.4, logic: 1 })], "quick");
   assert.equal(quick.slots.length, 1);
-  assert.equal(quick.slots[0].type, "multiple_choice");
+  assert.equal(quick.slots[0].type, undefined);
   assert.equal(quick.slots[0].estimatedSeconds, 20);
   assert.ok(quick.estimatedSeconds <= 120);
   assert.equal(quick.totalValue, 0.4);
@@ -171,33 +167,24 @@ test("a logic unit still receives a question when the value is small", () => {
   assert.ok(standard.estimatedSeconds <= 300);
 });
 
-test("type thresholds and ordering structure choose the richest fit", () => {
-  assert.equal(draftPlan([unit({ unit: "e", formulaValue: 4, logic: 1 })], "standard").slots[0].type, "explain");
-  assert.equal(draftPlan([unit({ unit: "p", formulaValue: 3.9, logic: 1 })], "standard").slots[0].type, "predict");
-  assert.equal(draftPlan([unit({ unit: "m", formulaValue: 1.9, logic: 1 })], "standard").slots[0].type, "multiple_choice");
+test("formula value and call structure do not choose the question type", () => {
+  assert.equal(draftPlan([unit({ unit: "e", formulaValue: 4, logic: 1 })], "standard").slots[0].type, undefined);
+  assert.equal(draftPlan([unit({ unit: "p", formulaValue: 3.9, logic: 1 })], "standard").slots[0].type, undefined);
+  assert.equal(draftPlan([unit({ unit: "m", formulaValue: 1.9, logic: 1 })], "standard").slots[0].type, undefined);
   assert.equal(
     draftPlan([unit({ unit: "ord", formulaValue: 1.5, logic: 1, branches: 1, loops: 1 })], "quick").slots[0].type,
-    "ordering",
-  );
-  assert.equal(
-    draftPlan([unit({ unit: "calls", formulaValue: 1.5, logic: 1, calls: ["a", "b"] })], "quick").slots[0].type,
-    "ordering",
-  );
-  assert.equal(
-    draftPlan([unit({ unit: "plain", formulaValue: 1.5, logic: 1, branches: 1, calls: ["only"] })], "quick").slots[0]
-      .type,
-    "multiple_choice",
+    undefined,
   );
 });
 
 test("coverage is capped by formula value and rounded", () => {
   const wide = draftPlan([unit({ unit: "wide", formulaValue: 10, logic: 4 })], "standard");
-  assert.equal(wide.slots[0].type, "explain");
-  assert.equal(wide.coverage, 0.7);
+  assert.equal(wide.slots[0].type, undefined);
+  assert.equal(wide.coverage, 0.3);
   assert.equal(wide.totalValue, 10);
 
   const rounded = draftPlan([unit({ unit: "odd", formulaValue: 9, logic: 4 })], "standard");
-  assert.equal(rounded.coverage, 0.78);
+  assert.equal(rounded.coverage, 0.33);
 
   const summed = draftPlan(
     [
@@ -312,7 +299,7 @@ test("one unskip on a single-slot plan is inside the band", () => {
   const slot = result.plan.slots.find((entry) => entry.unit === "page.html");
   assert.ok(slot);
   assert.equal(slot?.file, "templates/page.html");
-  assert.equal(slot?.type, "multiple_choice");
+  assert.equal(slot?.type, undefined);
   assert.equal(slot?.keyIdea, "template with if-tags");
   assert.equal(result.plan.slots.length, 2);
 });
@@ -342,7 +329,7 @@ test("deep keeps a question on a logic unit when importance is halved", () => {
   assert.equal(units[0].formulaValue, 8);
   assert.equal(result.plan.slots.length, 1);
   assert.equal(result.plan.slots[0].unit, "core");
-  assert.equal(result.plan.slots[0].type, "explain");
+  assert.equal(result.plan.slots[0].type, undefined);
   assert.equal(result.plan.slots[0].concept, "ownership");
   assert.equal(result.plan.slots[0].keyIdea, "who frees the buffer");
   assert.ok(result.plan.estimatedSeconds <= 300);
@@ -368,13 +355,13 @@ test("a merge on standard shares one slot and caps covered value by its points",
   assert.equal(result.accepted, true);
   assert.equal(result.plan.slots.length, 1);
   assert.equal(result.plan.slots[0].unit, "a");
-  assert.equal(result.plan.slots[0].type, "explain");
+  assert.equal(result.plan.slots[0].type, undefined);
   assert.equal(result.plan.totalValue, 10);
-  assert.equal(result.plan.coverage, 0.7);
+  assert.equal(result.plan.coverage, 0.3);
 });
 
 test("an empty deep adjustment stays accepted when the budget cannot reach every unit", () => {
-  const units = [0, 1, 2, 3].map((index) =>
+  const units = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((index) =>
     unit({
       unit: `u${index}`,
       file: `u${index}.ts`,

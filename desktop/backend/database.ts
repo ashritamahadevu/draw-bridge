@@ -6,8 +6,11 @@ import {
   isPrepSetEvent,
   isProfileEvent,
   isRecallEvent,
+  isCommitEvent,
   isReviewEvent,
   isSettingsEvent,
+  type CommitCoverage,
+  type CommitEvent,
   type DashboardEvent,
   type ReviewEvent,
 } from "../../src/dashboard/protocol";
@@ -16,6 +19,20 @@ import { fileUnderstanding } from "../../src/memory/understanding";
 import { settleRank, weekKey, rankStats, type RankSnapshot, type RankStage } from "../../src/dashboard/rank";
 import type { ConceptMastery, FileKnowledge, RecallCard } from "../../src/types";
 import { AsyncLocalStorage } from "node:async_hooks";
+
+/** Docs, lockfiles, and generated paths stay listed but do not decide commit coverage. */
+function decidesCoverage(file: string): boolean {
+  const normed = file.replace(/\\/g, "/");
+  if (
+    normed === ".git" || normed.startsWith(".git/") || normed.includes("/.git/")
+    || normed === "node_modules" || normed.startsWith("node_modules/") || normed.includes("/node_modules/")
+    || normed === "dist" || normed.startsWith("dist/") || normed.includes("/dist/")
+    || normed === "out" || normed.startsWith("out/") || normed.includes("/out/")
+  ) return false;
+  const base = normed.slice(normed.lastIndexOf("/") + 1).toLowerCase();
+  if (base === "package-lock.json" || base === "yarn.lock" || base === "pnpm-lock.yaml") return false;
+  return /\.(c|cc|cpp|cs|go|h|hpp|java|js|jsx|kt|mjs|cjs|php|py|rb|rs|swift|ts|tsx)$/i.test(base);
+}
 
 // node:sqlite is deliberately confined to the desktop backend (Node >=22.13).
 interface Statement { run(...args: (string | number | null)[]): unknown; all(...args: (string | number | null)[]): Record<string, unknown>[]; get(...args: (string | number | null)[]): Record<string, unknown> | undefined }
@@ -66,12 +83,17 @@ export class DashboardDatabase {
       CREATE TABLE IF NOT EXISTS interviews (
         id TEXT PRIMARY KEY, installation_id TEXT NOT NULL, project_id TEXT NOT NULL,
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, status TEXT NOT NULL, session_json TEXT NOT NULL);
-      PRAGMA user_version=4;`);
+      CREATE TABLE IF NOT EXISTS commit_events (
+        project_id TEXT NOT NULL, commit_sha TEXT NOT NULL, installation_id TEXT NOT NULL,
+        occurred_at INTEGER NOT NULL, event_json TEXT NOT NULL,
+        PRIMARY KEY (project_id, commit_sha));
+      PRAGMA user_version=5;`);
   }
 
   insert(event: DashboardEvent): void {
     if (!isDashboardEvent(event)) throw new Error("Invalid event");
     if (isReviewEvent(event)) this.insertReview(event);
+    else if (isCommitEvent(event)) this.insertCommit(event);
     else if (isMasteryEvent(event)) this.upsertLatest("concept_mastery", "last_seen", event.lastSeen, event.installationId, event.concept, event);
     else if (isRecallEvent(event)) this.upsertRecall(event);
     else if (isFileEvent(event)) this.upsertLatest("file_knowledge", "updated_at", event.updatedAt, event.installationId, event.path, event);
@@ -87,6 +109,13 @@ export class DashboardDatabase {
     if (old && old.event_json !== JSON.stringify(event)) throw new Error("Event ID already has different data");
     this.db.prepare("INSERT OR IGNORE INTO review_events VALUES (?, ?, ?, ?)")
       .run(event.eventId, event.occurredAt, Date.now(), JSON.stringify(event));
+  }
+
+  private insertCommit(event: CommitEvent): void {
+    const old = this.db.prepare("SELECT event_json FROM commit_events WHERE project_id=? AND commit_sha=?").get(event.project.id, event.commit);
+    if (old && old.event_json !== JSON.stringify(event)) throw new Error("Event ID already has different data");
+    this.db.prepare("INSERT OR IGNORE INTO commit_events VALUES (?, ?, ?, ?, ?)")
+      .run(event.project.id, event.commit, event.installationId, event.occurredAt, JSON.stringify(event));
   }
 
   private upsertLatest(table: string, stamp: string, incoming: number, installation: string, key: string, event: DashboardEvent): void {
@@ -134,6 +163,33 @@ export class DashboardDatabase {
     const old = this.db.prepare("SELECT event_json FROM prep_sets WHERE event_id=?").get(event.eventId);
     if (old && old.event_json !== JSON.stringify(event)) throw new Error("Event ID already has different data");
     this.db.prepare("INSERT OR IGNORE INTO prep_sets VALUES (?, ?, ?)").run(event.eventId, event.occurredAt, JSON.stringify(event));
+  }
+
+  commits(projectId?: string): Array<CommitEvent & { coverage: CommitCoverage; uncovered: string[] }> {
+    const scope = this.reviewScope("installation_id");
+    const rows = this.db.prepare(`SELECT event_json FROM commit_events
+      WHERE ${scope.sql}
+      AND (? IS NULL OR project_id=?)
+      ORDER BY occurred_at DESC, commit_sha DESC LIMIT 100`)
+      .all(...scope.args, projectId ?? null, projectId ?? null)
+      .map(row => JSON.parse(row.event_json as string) as CommitEvent);
+    const reviewScope = this.reviewScope("json_extract(event_json, '$.installationId')");
+    const reviews = this.db.prepare(`SELECT event_json FROM review_events WHERE ${reviewScope.sql}`)
+      .all(...reviewScope.args)
+      .map(row => JSON.parse(row.event_json as string) as ReviewEvent);
+    return rows.map(commit => {
+      const sourceFiles = commit.files.filter(decidesCoverage);
+      const uncovered = sourceFiles.filter(file => !reviews.some(review =>
+        review.project.id === commit.project.id
+        && review.filePath === file
+        && (review.outcome === "pass" || review.outcome === "disputed")
+        && review.occurredAt > (commit.parentAt ?? 0)
+        && review.occurredAt <= commit.occurredAt));
+      const coverage: CommitCoverage = sourceFiles.length === 0 || uncovered.length === 0
+        ? "covered"
+        : uncovered.length === sourceFiles.length ? "unchecked" : "partial";
+      return { ...commit, coverage, uncovered };
+    });
   }
 
   history(limit = 50, offset = 0, projectId?: string): ReviewEvent[] {
@@ -281,6 +337,7 @@ export class DashboardDatabase {
       DELETE FROM profiles WHERE installation_id LIKE 'demo-%';
       DELETE FROM settings WHERE installation_id LIKE 'demo-%';
       DELETE FROM interviews WHERE installation_id LIKE 'demo-%';
+      DELETE FROM commit_events WHERE installation_id LIKE 'demo-%';
       DELETE FROM rank_state;`);
     for (const event of events) this.insert(event);
     this.db.prepare("INSERT INTO demo_active (id, name) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name").run(name);

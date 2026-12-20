@@ -19,7 +19,10 @@
     "productName": "DrawBridge",
     "directories": { "output": "release" },
     "files": ["build/**/*", "package.json"],
-    "extraResources": [{ "from": "../../dist/dashboard-backend.cjs", "to": "dashboard-backend.cjs" }],
+    "extraResources": [
+      { "from": "../../dist/dashboard-backend.cjs", "to": "dashboard-backend.cjs" },
+      { "from": "../../dist/hook", "to": "hook" }
+    ],
     "publish": {
       "provider": "github",
       "owner": "ashritamahadevu",

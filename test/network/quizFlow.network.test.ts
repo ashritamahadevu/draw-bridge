@@ -212,7 +212,7 @@ describe("network drops mid-quiz (after the question is shown)", () => {
     const panel = await openPanel();
     panel.fromWebview({ type: "submit", answer: NONSENSE_ANSWER });
     await waitFor(() => panel.feedback().length > 0, 3000, "follow-up feedback");
-    assert.match(String(panel.feedback()[0].message), /Not quite/);
+    assert.match(String(panel.feedback()[0].message), /Look at how the items are combined/);
     panel.fromWebview({ type: "submit", answer: NONSENSE_ANSWER + " again" });
     await waitFor(() => panel.feedback().length > 1, 3000, "ungraded feedback");
     assert.equal(gate.settled(), false);
@@ -233,6 +233,22 @@ describe("network drops mid-quiz (after the question is shown)", () => {
     assert.equal(await gate.promise, false);
   });
 
+  test("leaky judge feedback falls back to the criterion hints", async () => {
+    const ctx = fakeContext();
+    script(() => ollamaReply({
+      ...judgeJson(["fail", "fail"]),
+      feedback: "It returns 6, the sum of the items.",
+    }));
+    const gate = startGate(ctx);
+    const panel = await openPanel();
+    panel.fromWebview({ type: "submit", answer: NONSENSE_ANSWER });
+    await waitFor(() => panel.feedback().length > 0, 3000, "hint feedback");
+    assert.match(String(panel.feedback()[0].message), /Look at the loop/);
+    assert.doesNotMatch(String(panel.feedback()[0].message), /sum of the items/);
+    panel.dispose();
+    assert.equal(await gate.promise, false);
+  });
+
   test("judge replies with upper-case FAIL verdicts -> student is failed", async () => {
     const ctx = fakeContext();
     const raw = JSON.stringify(judgeJson(["fail", "fail"])).replace(/"fail"/g, '"FAIL"');
@@ -241,7 +257,7 @@ describe("network drops mid-quiz (after the question is shown)", () => {
     const panel = await openPanel();
     panel.fromWebview({ type: "submit", answer: NONSENSE_ANSWER });
     await waitFor(() => panel.feedback().length > 0, 3000, "fail feedback");
-    assert.match(String(panel.feedback()[0].message), /Not quite/);
+    assert.match(String(panel.feedback()[0].message), /Look at how the items are combined/);
     assert.equal(gate.settled(), false);
     panel.dispose();
     assert.equal(await gate.promise, false);

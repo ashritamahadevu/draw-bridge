@@ -32,6 +32,22 @@ test("debug JSON without cases is rejected and explanations stay on the question
   assert.equal(question.criteria[0].hint, "Look at how the two numbers are combined.");
 });
 
+test("the model may choose the question kind within the preset", () => {
+  const prompt = buildGeneratePrompt("function total(a, b) { return a + b; }", "javascript", "choose", ["multiple-choice", "ordering"]);
+  assert.match(prompt, /Allowed kinds: multiple-choice, ordering/);
+  assert.match(prompt, /Choose the one question kind/);
+  const chosen = parseGeneratedPayload(JSON.stringify({
+    kind: "ordering",
+    question: "Order the steps",
+    referenceAnswer: "add then return",
+    items: ["return", "add"],
+    correctOrder: [1, 0],
+    conceptTags: ["control-flow"],
+    flagged: false,
+  }), "choose");
+  assert.equal(chosen.kind, "ordering");
+});
+
 test("the debug prompt asks for cases before grading", () => {
   const prompt = buildGeneratePrompt("function total(a, b) { return a + b; }", "javascript", "debug");
   assert.match(prompt, /2 to 4 cases/);
@@ -46,4 +62,11 @@ test("a non-JS debug question asks the judge to score only the stored cases", ()
   assert.match(prompt, /"expected":5/);
   const unrelated: GeneratedQuestion = { ...question, kind: "free-text", debugCases: undefined };
   assert.doesNotMatch(buildJudgePrompt("code", "python", unrelated, "because"), /Do not invent tests/);
+});
+
+test("the judge prompt asks for miss feedback that does not give the answer away", () => {
+  const question = parseGeneratedPayload(debugJson, "debug");
+  const prompt = buildJudgePrompt("function total(a, b) { return a + b; }", "python", { ...question, kind: "free-text", debugCases: undefined }, "because");
+  assert.match(prompt, /"feedback"/);
+  assert.match(prompt, /Do not state the return value/);
 });

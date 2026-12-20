@@ -1,4 +1,4 @@
-import type { ReviewEvent } from "../../../src/dashboard/protocol.js";
+import type { CommitCoverage, CommitEvent, ReviewEvent } from "../../../src/dashboard/protocol.js";
 import type { HomeSummary, ProjectSummary } from "../../../src/dashboard/views.js";
 import type { RankStage, RankStats } from "../../../src/dashboard/rank.js";
 import type { SettingsEvent } from "../../../src/dashboard/protocol.js";
@@ -21,6 +21,8 @@ export type MapEdge = { fromPath: string; toPath: string; kind: string };
 export type MapPage = { files: MapFile[]; edges: MapEdge[] };
 
 export type HistoryPage = { checks: ReviewEvent[]; limit: number; offset: number; projectId: string | null };
+export type CommitRow = CommitEvent & { coverage: CommitCoverage; uncovered: string[] };
+export type CommitsPage = { commits: CommitRow[]; projectId: string | null };
 export type ProjectsPage = { projects: ProjectSummary[] };
 export type ConnectionStatus = {
   schemaVersion: 1; extensionConnected: boolean;
@@ -60,10 +62,24 @@ export type InterviewPrep = {
   focus: { concept: string; detail: string }[];
 };
 export type LicenseStatus = { email: string; features: string[]; entitled: boolean; upgradeUrl: string };
+export type SetupRecord = {
+  updatedAt: number; completed: boolean; skipped: boolean; installHooks: boolean;
+  enabled: boolean; charThreshold: number; minAnswerLength: number; provider: string; model: string;
+  gradingMode: string; nonCriticalPassFraction: number; maxFollowups: number; checkPreset: string;
+  preferredLanguage: string; strictness: string; examDate: string; interviewDate: string;
+};
+export type SetupStatus = {
+  setup: SetupRecord | null;
+  keys: { openai: boolean; anthropic: boolean; gemini: boolean };
+  hooksInstalled: boolean;
+  extensionConnected: boolean;
+};
+export type CliProbe = { installed: boolean; signedIn: boolean; detail: string; loginCommand: string | null };
 
 export interface DashboardBridge {
   readHome(): Promise<Result<HomeSummary>>;
   readHistory(query: HistoryQuery): Promise<Result<HistoryPage>>;
+  readCommits(projectId?: string): Promise<Result<CommitsPage>>;
   readProjects(): Promise<Result<ProjectsPage>>;
   readStatus(): Promise<Result<ConnectionStatus>>;
   readRank(): Promise<Result<RankReport>>;
@@ -77,6 +93,13 @@ export interface DashboardBridge {
   answerInterview(id: string, answer: string): Promise<Result<{ interview: InterviewView }>>;
   readSettings(): Promise<Result<{ settings: SettingsEvent | null }>>;
   writeSettings(event: unknown): Promise<Result<{ eventId: string }>>;
+  readSetup(): Promise<Result<SetupStatus>>;
+  writeSetup(record: unknown): Promise<Result<{ setup: SetupRecord; hooksInstalled: boolean; hookDetail: string }>>;
+  writeSetupKey(body: { provider: string; key: string }): Promise<Result<{ keys: SetupStatus["keys"] }>>;
+  probeCli(provider: string): Promise<Result<CliProbe>>;
+  probeOllama(): Promise<Result<{ ready: boolean; detail: string }>>;
+  installHooks(): Promise<Result<{ hooksInstalled: boolean; detail: string }>>;
+  openCliLogin(provider: string): Promise<Result<null>>;
   readLicense(): Promise<Result<LicenseStatus>>;
   refreshLicense(): Promise<Result<LicenseStatus>>;
   licenseSignIn(email: string): Promise<Result<{ ok: true }>>;
