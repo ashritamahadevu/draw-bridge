@@ -277,6 +277,87 @@ button:disabled {
   padding: .84rem 1.38rem
 }
 
+/* Page links sit in the top bar on wide screens and in a menu on narrow ones. */
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: clamp(1.1rem,2.1vw,2.4rem);
+  list-style: none;
+  padding: 0;
+  font-size: .98rem
+}
+
+.nav-links a {
+  display: block;
+  padding: .55rem 0;
+  color: var(--muted);
+  transition: color .17s
+}
+
+.nav-links a:hover {
+  color: var(--ink)
+}
+
+.nav-links a[aria-current="page"] {
+  color: var(--mint)
+}
+
+.menu-toggle {
+  display: none
+}
+
+@media (max-width:62rem) {
+  .menu-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 2.85rem;
+    height: 2.85rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel);
+    transition: border-color .17s
+  }
+  .menu-toggle:hover,.menu-toggle[aria-expanded="true"] {
+    border-color: var(--mint)
+  }
+  .nav-links {
+    display: none;
+    position: absolute;
+    top: calc(100% - .6rem);
+    right: 0;
+    z-index: 20;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    min-width: 14rem;
+    padding: .45rem;
+    background: var(--charcoal);
+    border: 1px solid var(--line);
+    border-radius: 1.1rem;
+    box-shadow: 0 1.2rem 2.5rem #0009
+  }
+  .topbar nav.open .nav-links {
+    display: flex
+  }
+  .nav-links a {
+    padding: .8rem 1rem;
+    border-radius: .7rem;
+    color: var(--ink)
+  }
+  .nav-links a:hover {
+    background: #ffffff10
+  }
+}
+
+@media (max-width:640px) {
+  .menu-toggle {
+    width: 2.65rem;
+    height: 2.65rem
+  }
+}
+
 footer a:not(.foot-logo):hover {
   text-decoration: underline;
   text-underline-offset: .28em
@@ -1185,26 +1266,63 @@ footer {
 
 .foot-inner {
   display: grid;
-  grid-template-columns: auto 1fr;
-  column-gap: 2.3rem;
-  align-items: center;
-  padding: 3.1rem 0 1.6rem
+  grid-template-columns: minmax(0,1fr) auto;
+  column-gap: clamp(2rem,6vw,6rem);
+  align-items: start;
+  padding: 3.4rem 0 1.6rem
 }
 
 .foot-logo .sprite {
   width: 10rem
 }
 
-footer nav {
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: .5rem clamp(1.15rem,2.1vw,2.3rem);
+.foot-brand p {
+  margin-top: .9rem;
+  color: var(--muted);
+  font-size: .95rem;
+  line-height: 1.45
+}
+
+.foot-columns {
+  display: grid;
+  grid-template-columns: repeat(3,auto);
+  column-gap: clamp(2.5rem,5vw,5.5rem)
+}
+
+.foot-columns nav {
+  display: block
+}
+
+.foot-title {
+  font-size: .78rem;
+  font-weight: 650;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--muted)
+}
+
+.foot-columns ul {
+  list-style: none;
+  padding: 0;
+  margin-top: .55rem
+}
+
+.foot-columns a {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .42rem 0;
+  font-size: .95rem;
   font-weight: 520
 }
 
-footer nav a {
-  padding: .65rem 0;
-  font-size: .95rem
+.foot-columns a[aria-current="page"] {
+  color: var(--mint)
+}
+
+.social svg {
+  flex: none;
+  color: var(--mint)
 }
 
 .footnote {
@@ -1263,9 +1381,8 @@ footer nav a {
     grid-template-columns: 1fr;
     justify-items: start
   }
-  footer nav {
-    justify-content: flex-start;
-    margin-top: 1.5rem
+  .foot-columns {
+    margin-top: 2.2rem
   }
   .footnote {
     width: 100%;
@@ -1463,14 +1580,13 @@ footer nav a {
   .foot-logo .sprite {
     width: 9.2rem
   }
-  footer nav {
-    display: grid;
+  .foot-columns {
     grid-template-columns: 1fr 1fr;
     width: 100%;
-    gap: 0 1rem
+    gap: 1.8rem 1rem
   }
-  footer nav a {
-    padding-block: .8rem
+  .foot-columns a {
+    padding-block: .55rem
   }
   .footnote {
     gap: .55rem;
@@ -2370,35 +2486,6 @@ video:focus-visible {
   color: var(--mint)
 }
 
-.team-filters {
-  display: flex;
-  gap: .4rem;
-  flex-wrap: wrap;
-  margin-top: clamp(1.2rem,1.75vw,2rem)
-}
-
-.team-filters button {
-  font-weight: 500;
-  font-size: clamp(.94rem,1.2vw,1.25rem);
-  letter-spacing: -.035em;
-  border-radius: 999px;
-  border: 1px solid #838783;
-  padding: .3em .92em;
-  min-height: 2.5rem;
-  min-width: 3.35rem
-}
-
-.team-filters button:hover {
-  border-color: var(--mint);
-  background: var(--charcoal)
-}
-
-.team-filters button[aria-pressed="true"] {
-  background: var(--mint);
-  border-color: var(--mint);
-  color: var(--black)
-}
-
 .team-grid {
   display: grid;
   grid-template-columns: repeat(6,minmax(0,1fr));
@@ -2455,22 +2542,21 @@ video:focus-visible {
   .portrait img {
     transition: filter .32s ease-out
   }
-  .team-filters button {
-    transition: border-color .17s,background-color .17s,color .17s
-  }
 }
 
 @media (min-width:68rem) {
-  .team-grid:is([data-filter="all"],[data-filter="tech"]) li:nth-child(5) {
+  /* Sameer on the right of the first row; Omar alone on the left of the
+     second row, with Sophia and Sumit side by side. */
+  .team-grid li:nth-child(5) {
     grid-column: 6
   }
-  .team-grid[data-filter="all"] li:nth-child(6) {
-    grid-column: 2
+  .team-grid li:nth-child(6) {
+    grid-column: 1
   }
-  .team-grid[data-filter="all"] li:nth-child(7) {
+  .team-grid li:nth-child(7) {
     grid-column: 4
   }
-  .team-grid[data-filter="all"] li:nth-child(8) {
+  .team-grid li:nth-child(8) {
     grid-column: 5
   }
 }
@@ -2502,21 +2588,6 @@ video:focus-visible {
   .team-grid p {
     font-size: clamp(.82rem,2.25vw,1rem)
   }
-  .team-filters button {
-    min-width: 2.8rem;
-    min-height: 2.75rem;
-    padding-inline: .8em
-  }
-}
-
-@media (max-width:23rem) {
-  .team-filters {
-    gap: .3rem
-  }
-  .team-filters button {
-    font-size: .88rem;
-    padding-inline: .64em
-  }
 }
 
 @media (max-width:18rem) {
@@ -2528,3 +2599,24 @@ video:focus-visible {
   }
 }
 
+/* On phones the brand, the waitlist button and the menu button share one row. */
+@media (max-width:470px) {
+  .topbar nav {
+    gap: .5rem
+  }
+  .brand {
+    font-size: 1.08rem
+  }
+  .brand .sprite {
+    width: 2.15rem
+  }
+  .nav-join {
+    padding-inline: .9rem
+  }
+}
+
+@media (max-width:370px) {
+  .brand span:not(.sprite) {
+    display: none
+  }
+}
