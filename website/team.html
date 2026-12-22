@@ -34,90 +34,86 @@
           </span>
         </a>
         <nav aria-label="Main">
-          <a class="button nav-join" href="waitlist.html" >
+          <ul class="nav-links" id="site-links">
+            <li><a href="product.html">Product</a></li>
+            <li><a href="index.html#how-it-works">How it works</a></li>
+            <li><a href="demo.html">Demo</a></li>
+            <li><a href="pricing.html">Pricing</a></li>
+            <li><a href="download.html">Downloads</a></li>
+            <li><a href="team.html" aria-current="page">Our team</a></li>
+          </ul>
+          <a class="button nav-join" href="waitlist.html">
             Join the waitlist
           </a>
+          <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="site-links" aria-label="Menu">
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </button>
         </nav>
       </header>
       <main id="main" class="inside">
 
-        <!-- Team introduction and role filters -->
+        <!-- Team introduction -->
         <div class="team-intro">
           <h1>We’re the team behind <span>DrawBridge.</span> We help developers understand the code AI writes.</h1>
-          <div class="team-filters" role="group" aria-label="Filter by role" hidden>
-            <button type="button" data-role="all" aria-pressed="true" aria-controls="team-grid">
-              All
-            </button>
-            <button type="button" data-role="tech" aria-pressed="false" aria-controls="team-grid">
-              Tech
-            </button>
-            <button type="button" data-role="design" aria-pressed="false" aria-controls="team-grid">
-              Design
-            </button>
-            <button type="button" data-role="product" aria-pressed="false" aria-controls="team-grid">
-              Product
-            </button>
-          </div>
-          <p id="team-status" class="sr" role="status"></p>
         </div>
 
         <!-- Team portraits in reading order -->
-        <ul class="team-grid" id="team-grid" data-filter="all" aria-label="Team members">
-          <li data-roles="tech">
+        <ul class="team-grid" aria-label="Team members">
+          <li>
             <div class="portrait">
-              <img src="assets/ethan-jeng.webp" alt="">
+              <img src="assets/ethan-jeng.jpg" alt="">
             </div>
             <h2>Ethan Jeng</h2>
             <p>Tech</p>
           </li>
-          <li data-roles="tech">
+          <li>
             <div class="portrait">
-              <img src="assets/ashrita-mahadevu.webp" alt="">
+              <img src="assets/ashrita-mahadevu.jpg" alt="">
             </div>
             <h2>Ashrita Mahadevu</h2>
             <p>Tech</p>
           </li>
-          <li data-roles="tech">
+          <li>
             <div class="portrait">
-              <img src="assets/elizabeth-kuromiema.webp" alt="">
+              <img src="assets/elizabeth-kuromiema.jpg" alt="">
             </div>
             <h2>Elizabeth Kuromiema</h2>
             <p>Tech</p>
           </li>
-          <li data-roles="tech">
+          <li>
             <div class="portrait">
-              <img src="assets/angelyna-mackie.webp" alt="">
+              <img src="assets/angelyna-mackie.jpg" alt="">
             </div>
             <h2>Angelyna Mackie</h2>
             <p>Tech</p>
           </li>
-          <li data-roles="tech">
+          <li>
             <div class="portrait">
-              <img src="assets/sameer-agarwal.webp" alt="">
+              <img src="assets/sameer-agarwal.jpg" alt="">
             </div>
             <h2>Sameer Agarwal</h2>
             <p>Tech</p>
           </li>
-          <li data-roles="design">
+          <li>
             <div class="portrait">
-              <img src="assets/sophia-sartor.webp" alt="">
+              <img src="assets/omar-mohamed.jpg" alt="">
+            </div>
+            <h2>Omar Mohamed</h2>
+            <p>Product Manager</p>
+          </li>
+          <li>
+            <div class="portrait">
+              <img src="assets/sophia-sartor.jpg" alt="">
             </div>
             <h2>Sophia Sartor</h2>
             <p>Design</p>
           </li>
-          <li data-roles="product design">
+          <li>
             <div class="portrait">
-              <img src="assets/sumit-kalaimani.webp" alt="">
+              <img src="assets/sumit-kalaimani.jpg" alt="">
             </div>
             <h2>Sumit Kalaimani</h2>
             <p>Product and Design</p>
-          </li>
-          <li data-roles="product">
-            <div class="portrait">
-              <img src="assets/omar-mohamed.webp" alt="">
-            </div>
-            <h2>Omar Mohamed</h2>
-            <p>Product</p>
           </li>
         </ul>
       </main>
@@ -126,34 +122,47 @@
     <!-- Footer navigation -->
     <footer>
       <div class="foot-inner">
-        <a class="foot-logo" href="index.html" aria-label="DrawBridge home">
-          <span class="sprite  sprite-wordmark" aria-hidden="true">
-            <img src="assets/wordmark.webp" alt="" draggable="false">
-          </span>
-        </a>
-        <nav aria-label="Site links">
-          <a href="product.html">
-            Product
+        <div class="foot-brand">
+          <a class="foot-logo" href="index.html" aria-label="DrawBridge home">
+            <span class="sprite  sprite-wordmark" aria-hidden="true">
+              <img src="assets/wordmark.webp" alt="" draggable="false">
+            </span>
           </a>
-          <a href="index.html#how-it-works">
-            How it works
-          </a>
-          <a href="demo.html">
-            Watch demo
-          </a>
-          <a href="pricing.html">
-            Pricing
-          </a>
-          <a href="download.html">
-            Downloads
-          </a>
-          <a href="team.html">
-            Our team
-          </a>
-          <a href="waitlist.html">
-            Join the waitlist
-          </a>
-        </nav>
+          <p>Understand the code AI writes.</p>
+        </div>
+        <div class="foot-columns">
+          <nav aria-label="Explore">
+            <p class="foot-title">Explore</p>
+            <ul>
+              <li><a href="product.html">Product</a></li>
+              <li><a href="demo.html">Watch demo</a></li>
+              <li><a href="waitlist.html">Join the waitlist</a></li>
+            </ul>
+          </nav>
+          <nav aria-label="Legal">
+            <p class="foot-title">Legal</p>
+            <ul>
+              <li><a href="privacy.html">Waitlist privacy</a></li>
+            </ul>
+          </nav>
+          <div class="foot-contact">
+            <p class="foot-title">Contact</p>
+            <ul>
+              <li>
+                <a class="social" href="https://www.instagram.com/drawbrdge/" target="_blank" rel="noopener" aria-label="DrawBridge on Instagram (opens in a new tab)">
+                  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="12" cy="12" r="4.1" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="17.4" cy="6.6" r="1.15" fill="currentColor"/></svg>
+                  <span>@drawbrdge</span>
+                </a>
+              </li>
+              <li>
+                <a class="social" href="https://www.linkedin.com/company/drawbridgee/" target="_blank" rel="noopener" aria-label="DrawBridge on LinkedIn (opens in a new tab)">
+                  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3.5" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="8.2" cy="8.1" r="1.15" fill="currentColor"/><path d="M8.2 10.8v5.6M11.6 16.4v-5.6M11.6 13.4c0-1.6 1-2.7 2.4-2.7s2.2 1 2.2 2.7v3" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>
+                  <span>LinkedIn</span>
+                </a>
+              </li>
+            </ul>
+          </div>
+        </div>
         <div class="footnote">
           <span>
             © 2026 DrawBridge
@@ -162,9 +171,6 @@
             </span>
             A Texas Convergent project
           </span>
-          <a href="privacy.html">
-            Waitlist privacy
-          </a>
         </div>
       </div>
     </footer>

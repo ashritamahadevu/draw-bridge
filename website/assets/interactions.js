@@ -1,22 +1,21 @@
 (() => {
  const el=selector=>document.querySelector(selector)
- const filters=el('.team-filters')
- if(filters){
-   const grid=el('#team-grid')
-   const status=el('#team-status')
-   const buttons=filters.querySelectorAll('button')
-   buttons.forEach(button=>button.addEventListener('click',()=>{
-     const role=button.dataset.role
-     grid.dataset.filter=role
-     buttons.forEach(other=>other.setAttribute('aria-pressed',String(other===button)))
-     let count=0
-     for(const member of grid.children){
-       member.hidden=role!=='all'&&!member.dataset.roles.split(' ').includes(role)
-       if(!member.hidden)count++
+ const menu=el('.menu-toggle')
+ if(menu){
+   const nav=menu.closest('nav')
+   const setOpen=open=>{
+     nav.classList.toggle('open',open)
+     menu.setAttribute('aria-expanded',String(open))
+   }
+   menu.addEventListener('click',()=>setOpen(menu.getAttribute('aria-expanded')!=='true'))
+   nav.querySelectorAll('.nav-links a').forEach(link=>link.addEventListener('click',()=>setOpen(false)))
+   document.addEventListener('click',event=>{if(!nav.contains(event.target))setOpen(false)})
+   document.addEventListener('keydown',event=>{
+     if(event.key==='Escape'&&nav.classList.contains('open')){
+       setOpen(false)
+       menu.focus()
      }
-     status.textContent=button.textContent+' — '+count+' team members'
-   }))
-   filters.hidden=false
+   })
  }
  const motion=el('[data-motion]')
  if(motion) {
