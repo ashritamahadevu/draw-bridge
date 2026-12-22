@@ -117,6 +117,7 @@ async function startGate(preset: CheckPreset = "standard"): Promise<Gate> {
       next(ok);
     },
     async close() {
+      server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(home, { recursive: true, force: true });
     },
@@ -140,12 +141,22 @@ function claudeWrite(content: string, sessionId: string, tool = "Write") {
   };
 }
 
+async function waitFor(ready: () => boolean): Promise<void> {
+  const started = Date.now();
+  while (!ready()) {
+    if (Date.now() - started > 3000) {
+      throw new Error("pause request did not arrive");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 function forwardedContent(body: unknown): string {
   const record = body as { payload?: { tool_input?: { content?: string } } };
   return record.payload?.tool_input?.content ?? "";
 }
 
-test("installed hooks pause every agent with a pre-tool gate, and not their shell tools", () => {
+test("installed hooks pause every agent with a pre-tool gate, including shell tools", () => {
   const plan = planHookInstall({
     homeDir: "/tmp/guard-coverage",
     nodePath: "/usr/bin/node",
@@ -168,26 +179,37 @@ test("installed hooks pause every agent with a pre-tool gate, and not their shel
 
   const claude = JSON.parse(plan.writes.find((write) => write.path.includes(`${path.sep}.claude${path.sep}`))!.contents);
   const codex = JSON.parse(plan.writes.find((write) => write.path.includes(`${path.sep}.codex${path.sep}`))!.contents);
-  const claudeTools = claude.hooks.PreToolUse[0].matcher.split("|");
-  const codexTools = codex.hooks.PreToolUse[0].matcher.split("|");
-  for (const tool of ["Edit", "Write", "NotebookEdit", "MultiEdit"]) {
+  const claudeNotify = claude.hooks.PreToolUse.find((group: { hooks: { command: string }[] }) =>
+    group.hooks.some((hook) => hook.command.includes("notify.js")),
+  );
+  const claudePause = claude.hooks.PreToolUse.find((group: { hooks: { command: string }[] }) =>
+    group.hooks.some((hook) => hook.command.includes("pause.js")),
+  );
+  const claudeTools = String(claudeNotify?.matcher ?? "").split("|");
+  const codexTools = String(codex.hooks.PreToolUse.find((group: { hooks: { command: string }[] }) =>
+    group.hooks.some((hook) => hook.command.includes("notify.js")),
+  )?.matcher ?? "").split("|");
+  for (const tool of ["Edit", "Write", "NotebookEdit", "MultiEdit", "Bash"]) {
     assert.ok(claudeTools.includes(tool), tool);
   }
-  assert.equal(claudeTools.includes("Bash"), false);
-  assert.equal(claudeTools.includes("PowerShell"), false);
+  assert.equal(String(claudePause?.matcher ?? "").includes("Bash"), true);
   assert.ok(codexTools.includes("apply_patch"));
-  assert.equal(codexTools.includes("Bash"), false);
+  assert.ok(codexTools.includes("Bash"));
 
   const gemini = JSON.parse(plan.writes.find((write) => write.path.includes(`${path.sep}.gemini${path.sep}`))!.contents);
-  const before = gemini.hooks.BeforeTool[0];
-  assert.equal(before.matcher, "write_file|replace");
+  const before = gemini.hooks.BeforeTool.find((group: { hooks: { command: string }[] }) =>
+    group.hooks.some((hook) => hook.command.includes("notify.js")),
+  );
+  const geminiPause = gemini.hooks.BeforeTool.find((group: { hooks: { command: string }[] }) =>
+    group.hooks.some((hook) => hook.command.includes("pause.js")),
+  );
+  assert.equal(before.matcher, "write_file|replace|run_shell_command|Shell");
   assert.equal(before.sequential, true);
-  assert.equal(before.hooks.length, 2);
   assert.match(before.hooks[0].command, /notify\.js/);
   assert.equal(before.hooks[0].timeout, 30_000);
-  assert.match(before.hooks[1].command, /pause\.js/);
-  assert.equal(before.hooks[1].timeout, 600_000);
-  assert.equal(before.matcher.includes("run_shell_command"), false);
+  assert.match(geminiPause.hooks[0].command, /pause\.js/);
+  assert.equal(geminiPause.hooks[0].timeout, 600_000);
+  assert.equal(String(geminiPause.matcher).includes("run_shell_command"), true);
   assert.equal(gemini.hooks.AfterTool[0].hooks.length, 1);
   assert.match(gemini.hooks.AfterTool[0].hooks[0].command, /notify\.js/);
 
@@ -196,19 +218,21 @@ test("installed hooks pause every agent with a pre-tool gate, and not their shel
   );
   assert.equal(copilot.version, 1);
   assert.equal(copilot.hooks.PreToolUse.some((hook: { command: string }) => hook.command.includes("--agent=copilot")), true);
-  assert.equal(copilot.hooks.PreToolUse.some((hook: { matcher: string }) => hook.matcher.includes("Bash")), false);
+  assert.equal(copilot.hooks.PreToolUse.some((hook: { command: string; matcher: string }) => hook.command.includes("notify.js") && hook.matcher.includes("Bash")), true);
+  assert.equal(copilot.hooks.PreToolUse.some((hook: { command: string; matcher: string }) => hook.command.includes("pause.js") && hook.matcher.includes("Bash")), true);
   const droid = JSON.parse(plan.writes.find((write) => write.path.includes(`${path.sep}.factory${path.sep}`))!.contents);
-  assert.equal(droid.PreToolUse[0].matcher, "Create|Edit|ApplyPatch");
-  assert.equal(droid.PreToolUse[0].matcher.includes("Execute"), false);
+  assert.equal(droid.PreToolUse[0].matcher, "Create|Edit|ApplyPatch|Bash|Shell");
   const goose = JSON.parse(
     plan.writes.find((write) => write.path.includes(`${path.sep}comprehension-guard${path.sep}hooks${path.sep}`))!.contents,
   );
-  assert.equal(goose.hooks.PreToolUse[0].matcher, "^(write|edit)$");
+  assert.equal(goose.hooks.PreToolUse[0].matcher, "^(write|edit|shell|bash)$");
   const antigravity = JSON.parse(
     plan.writes.find((write) => write.path.includes(`${path.sep}.gemini${path.sep}config${path.sep}`))!.contents,
   );
-  assert.equal(antigravity["comprehension-guard"].PreToolUse[0].matcher.includes("run_command"), false);
-  assert.match(antigravity["comprehension-guard"].PreToolUse[0].hooks[1].command, /--agent=antigravity/);
+  const antiPause = antigravity["comprehension-guard"].PreToolUse.find((group: { hooks: { command: string }[] }) =>
+    group.hooks.some((hook) => hook.command.includes("pause.js")),
+  );
+  assert.match(antiPause.hooks[0].command, /--agent=antigravity/);
 });
 
 test("a held Write keeps the planned edit and tells the model to write one chunk next", async () => {
@@ -260,7 +284,7 @@ test("a miss denies once, leaves the planned edit unchanged, and asks again on t
       hunks: [{ newText: COALESCE }],
     });
     const first = runPause(claudeWrite(COALESCE, "s", "Edit"), gate.home);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(() => gate.bodies.length > 0);
     assert.equal(gate.prompts.length, 1);
     gate.answer(false);
     const denied = await first;
@@ -279,7 +303,7 @@ test("a miss denies once, leaves the planned edit unchanged, and asks again on t
     assert.equal(gate.prompts.length, 1);
 
     const second = runPause(claudeWrite(COALESCE, "s", "Edit"), gate.home);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(() => gate.bodies.length > 1);
     assert.equal(gate.prompts.length, 2);
     gate.answer(true);
     const allowed = await second;
@@ -312,13 +336,12 @@ test("two writes share one open check, and a different session still has to pass
       },
       gate.home,
     );
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    assert.equal(gate.bodies.length, 2);
+    await waitFor(() => gate.bodies.length === 2);
     assert.equal(gate.prompts.length, 1);
     gate.answer(true);
     const alpha = await first;
     assert.equal(JSON.parse(alpha.stdout).hookSpecificOutput.permissionDecision, "allow");
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(() => gate.prompts.length === 2);
     assert.equal(gate.prompts.length, 2, "beta was allowed on alpha's pass");
     gate.answer(true);
     const beta = await second;
@@ -353,7 +376,7 @@ test("Cursor shell can pause, Cursor Read cannot, and Codex apply_patch uses the
       },
       gate.home,
     );
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await waitFor(() => gate.bodies.length > 0);
     gate.answer(false);
     const denied = await shell;
     assert.deepEqual(JSON.parse(denied.stdout), {
@@ -376,7 +399,7 @@ test("Cursor shell can pause, Cursor Read cannot, and Codex apply_patch uses the
       { hook_event_name: "PreToolUse", session_id: "s", tool_name: "apply_patch", tool_input: { command: "*** Begin Patch" } },
       codex.home,
     );
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await waitFor(() => codex.bodies.length > 0);
     codex.answer(true);
     const result = await pending;
     assert.equal(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision, "allow");

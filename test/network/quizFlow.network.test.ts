@@ -20,7 +20,7 @@ import {
   type MockServer,
 } from "./harness";
 import { clearQuestionCache, setLogSink } from "../../src/llm";
-import { runComprehensionGate } from "../../src/quiz";
+import { runComprehensionGate, runSession } from "../../src/quiz";
 import { requestQuizBypass, setQuizActive } from "../../src/state";
 
 /**
@@ -110,17 +110,17 @@ describe("the model writes the question", () => {
     assert.equal(await gate.promise, false);
   });
 
-  test("a follow-up asks the model for another question", async () => {
+  test("a wrong multiple-choice answer returns the same question with that choice struck out", async () => {
     server.handler = () => ollamaReply(MCQ_QUESTION);
     const gate = startGate(fakeContext());
     const panel = await openPanel();
     assert.equal(panel.questions()[0].questionText, MCQ_QUESTION.question);
     panel.fromWebview({ type: "submit", selectedIndex: 0 });
-    await waitFor(() => panel.feedback().length > 0, 1000, "wrong-answer feedback");
-    panel.fromWebview({ type: "next_question" });
-    await waitFor(() => panel.questions().length > 1, 3000, "follow-up question");
-    assert.ok(generateRequests().length >= 2, "the follow-up did not ask the model");
-    assert.match(generateRequests().at(-1)!.body, /Generate ONE multiple-choice/);
+    await waitFor(() => panel.questions().length > 1, 1000, "same question again");
+    assert.equal(panel.feedback().length, 0);
+    assert.equal(panel.questions()[1].questionText, MCQ_QUESTION.question);
+    assert.deepEqual(panel.questions()[1].eliminated, [0]);
+    assert.equal(generateRequests().length, 1, "a miss should not ask for a new question");
     panel.fromWebview({ type: "submit", selectedIndex: MCQ_QUESTION.correctIndex });
     assert.equal(await gate.promise, true);
   });
@@ -351,6 +351,18 @@ describe("slow grading: what the user can do while it runs", () => {
     panel.dispose();
     assert.equal(await gate.promise, false);
   });
+
+  test("closing the quiz tab while grading is hung still ends the check", async () => {
+    script(() => ({ kind: "hang" }));
+    const gate = startGate(fakeContext());
+    const panel = await openPanel();
+    panel.fromWebview({ type: "submit", answer: NONSENSE_ANSWER });
+    await new Promise((r) => setTimeout(r, 200));
+    panel.dispose();
+    const started = Date.now();
+    assert.equal(await gate.promise, false);
+    assert.ok(Date.now() - started < 2000, "close waited for the hung grader");
+  });
 });
 
 describe("misgrade report while offline", () => {
@@ -373,6 +385,24 @@ describe("misgrade report while offline", () => {
     assert.equal(await gate.promise, true);
     assert.equal((ctx.store.get("comprehensionGuard.misgradeReports") as unknown[]).length, 1);
     assert.match(vscodeStub.infoMessages.at(-1)!, /could not be reached/);
+  });
+
+  test("a walkthrough miss can be counted correct with My answer was right", async () => {
+    script(() => ollamaReply(judgeJson(["fail", "fail"])));
+    const ctx = fakeContext();
+    const session = runSession(ctx as never, {
+      snippet: SNIPPET,
+      questions: [FREE_TEXT_QUESTION as never],
+      source: "walkthrough",
+    });
+    const panel = await openPanel();
+    panel.fromWebview({ type: "submit", answer: NONSENSE_ANSWER });
+    await waitFor(() => panel.feedback().length > 0, 3000, "feedback");
+    assert.equal(panel.feedback()[0].allowDispute, true);
+    panel.fromWebview({ type: "dispute", answer: NONSENSE_ANSWER });
+    assert.equal(await session, true);
+    const attempts = (ctx.store.get("comprehensionGuard.attempts") as { outcome: string }[]) ?? [];
+    assert.equal(attempts.at(-1)?.outcome, "disputed");
   });
 
   test("BUG: report URL accepts but never answers: dispute hangs the quiz (no timeout on this fetch)", async () => {

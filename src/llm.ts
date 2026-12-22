@@ -152,6 +152,7 @@ export type JudgeParams = {
   language: string;
   question: GeneratedQuestion;
   studentAnswer: string;
+  signal?: AbortSignal;
 };
 
 type ChatMessage = { role: "user" | "system" | "assistant"; content: string };
@@ -764,6 +765,7 @@ async function completeChat(
   maxTokens: number,
   temperature: number,
   jsonMode: boolean,
+  signal?: AbortSignal,
 ): Promise<string> {
   switch (provider) {
     case "openai":
@@ -786,6 +788,7 @@ async function completeChat(
           messages.map((message) => message.content).join("\n\n"),
           model,
           CLI_TIMEOUT_MS,
+          signal,
         );
         logSink(
           "[Comprehension Guard] cli " +
@@ -1122,6 +1125,7 @@ export async function judge(params: JudgeParams): Promise<JudgeResult> {
         JUDGE_MAX_TOKENS[provider],
         JUDGE_TEMPERATURE,
         true,
+        params.signal,
       );
       const verdicts = parseJudgeVerdicts(raw, params.question.criteria);
       if (!verdicts) {
@@ -1134,7 +1138,7 @@ export async function judge(params: JudgeParams): Promise<JudgeResult> {
         feedback: safeJudgeFeedback(readJudgeFeedback(raw), params.question),
       };
     } catch (err) {
-      if (isAbortError(err)) {
+      if (params.signal?.aborted || isAbortError(err)) {
         return { kind: "no_decision", reason: "timeout" };
       }
       return { kind: "no_decision", reason: "provider_error" };
@@ -1142,7 +1146,7 @@ export async function judge(params: JudgeParams): Promise<JudgeResult> {
   };
 
   let result = await attemptJudge();
-  if (result.kind === "no_decision") {
+  if (result.kind === "no_decision" && !params.signal?.aborted) {
     await delay(600);
     result = await attemptJudge();
   }

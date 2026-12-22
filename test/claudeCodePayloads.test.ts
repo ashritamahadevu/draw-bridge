@@ -114,8 +114,8 @@ test("hook config from planHookInstall: matcher, async PostToolUse, timeout, quo
   const settings = JSON.parse(plan.writes.find((w) => w.path.endsWith("settings.json") && w.path.includes(".claude"))!.contents);
   const pre = settings.hooks.PreToolUse[0];
   const post = settings.hooks.PostToolUse[0];
-  assert.equal(pre.matcher, "Edit|Write|NotebookEdit|MultiEdit");
-  assert.equal(post.matcher, "Edit|Write|NotebookEdit|MultiEdit");
+  assert.equal(pre.matcher, "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell");
+  assert.equal(post.matcher, "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell");
   assert.equal(pre.hooks[0].async, undefined, "PreToolUse must be synchronous so the snapshot exists before the write");
   assert.equal(post.hooks[0].async, true);
   assert.equal(post.hooks[0].timeout, 10);
@@ -123,13 +123,9 @@ test("hook config from planHookInstall: matcher, async PostToolUse, timeout, quo
     post.hooks[0].command,
     '"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Some One\\guard home (x86)\\.comprehension-guard\\notify.js"',
   );
-  // Claude Code 2.1.316 exposes no MultiEdit tool, and edits through Bash / PowerShell never match.
   const re = new RegExp("^(?:" + post.matcher + ")$");
-  for (const tool of ["Edit", "Write", "NotebookEdit"]) {
+  for (const tool of ["Edit", "Write", "NotebookEdit", "Bash", "PowerShell"]) {
     assert.ok(re.test(tool), tool);
-  }
-  for (const tool of ["Bash", "PowerShell"]) {
-    assert.ok(!re.test(tool), tool);
   }
 });
 
@@ -227,7 +223,7 @@ test("NotebookEdit keeps old_source and the original file for a revert", () => {
   }
 });
 
-test("real Bash edits never reach the notifier (matcher excludes Bash) and would parse to nothing", () => {
+test("recorded Bash edits were not delivered as structured hook edits and parse to nothing", () => {
   const f = load("bash-edits");
   try {
     assert.equal(f.delivered.length, 0);

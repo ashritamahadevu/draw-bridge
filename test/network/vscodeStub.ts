@@ -78,6 +78,8 @@ export type WebviewMessage = Record<string, unknown> & { type: string };
 export class FakePanel {
   readonly toWebview: WebviewMessage[] = [];
   disposed = false;
+  visible = true;
+  viewColumn = 2;
   private receiver: ((m: unknown) => void) | undefined;
   private disposeListeners: (() => void)[] = [];
 
@@ -95,6 +97,10 @@ export class FakePanel {
   };
 
   reveal(): void {}
+
+  onDidChangeViewState() {
+    return { dispose() {} };
+  }
 
   onDidDispose(cb: () => void) {
     this.disposeListeners.push(cb);
@@ -157,6 +163,7 @@ export const window = {
   }),
   activeTextEditor: undefined as unknown,
   visibleTextEditors: [] as unknown[],
+  onDidChangeVisibleTextEditors: () => ({ dispose() {} }),
 };
 
 export const commands = {

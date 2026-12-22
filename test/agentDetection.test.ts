@@ -18,6 +18,9 @@ import {
   prepareHeldEdit,
   quizSnippet,
   revertHunks,
+  isIgnoredCodePath,
+  isWatchableSourcePath,
+  shellWriteTargets,
   shouldQuizDiskBurst,
   shouldUseDiskFallback,
   withBaseline,
@@ -323,7 +326,9 @@ test("disk fallback quizzes a saved write and ignores a dirty insertion in the f
   assert.equal(shouldUseDiskFallback({ ...base, undoOrRedo: true }), false);
   assert.equal(shouldUseDiskFallback({ ...base, ignoredPath: true }), false);
   assert.equal(shouldQuizDiskBurst(3), true);
-  assert.equal(shouldQuizDiskBurst(4), false);
+  assert.equal(shouldQuizDiskBurst(8), true);
+  assert.equal(shouldQuizDiskBurst(21), false);
+  assert.equal(shouldQuizDiskBurst(4, true), false);
   assert.equal(quizSnippet("x".repeat(30_000)).length, 24_000);
 });
 
@@ -461,28 +466,33 @@ test("pause hook is added beside notify and a second install is idempotent", () 
 
   const claudeJson = JSON.parse(claudeWrite.contents);
   const pre = claudeJson.hooks.PreToolUse[0];
-  assert.equal(pre.matcher, "Edit|Write|NotebookEdit|MultiEdit");
-  assert.equal(pre.hooks.length, 2);
+  assert.equal(pre.matcher, "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell");
+  const pauseGroup = claudeJson.hooks.PreToolUse.find((group: { hooks?: { command?: string }[] }) =>
+    group.hooks?.some((hook) => String(hook.command).includes("pause.js")),
+  );
+  assert.equal(pauseGroup?.matcher, "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell");
+  assert.equal(pre.hooks.length, 1);
   assert.match(pre.hooks[0].command, /notify\.js/);
   assert.equal(pre.hooks[0].async, undefined);
   assert.equal(pre.hooks[0].timeout, 10);
-  assert.match(pre.hooks[1].command, /pause\.js/);
-  assert.equal(pre.hooks[1].async, undefined);
-  assert.equal(pre.hooks[1].timeout, 600);
+  assert.match(String(pauseGroup?.hooks?.[0]?.command), /pause\.js/);
+  assert.equal(pauseGroup?.hooks?.[0]?.timeout, 600);
   assert.equal(claudeJson.hooks.PostToolUse[0].hooks.length, 1);
   assert.match(claudeJson.hooks.PostToolUse[0].hooks[0].command, /notify\.js/);
   assert.equal(isOurHookCommand(pre.hooks[0].command), true);
-  assert.equal(isOurHookCommand(pre.hooks[1].command), true);
+  assert.equal(isOurHookCommand(String(pauseGroup?.hooks?.[0]?.command)), true);
   assert.equal(isOurHookCommand("echo hi"), false);
 
   const codexJson = JSON.parse(codexWrite.contents);
   const codexPre = codexJson.hooks.PreToolUse[0];
-  assert.equal(codexPre.matcher, "apply_patch|Edit|Write");
-  assert.equal(codexPre.hooks.length, 2);
+  assert.equal(codexPre.matcher, "apply_patch|Edit|Write|Bash|shell");
+  assert.equal(codexPre.hooks.length, 1);
   assert.match(codexPre.hooks[0].command, /notify\.js/);
-  assert.match(codexPre.hooks[1].command, /pause\.js/);
-  assert.equal(codexPre.hooks[1].timeout, 600);
-  assert.equal(codexPre.hooks[1].async, undefined);
+  const codexPause = codexJson.hooks.PreToolUse.find((group: { hooks?: { command?: string }[] }) =>
+    group.hooks?.some((hook) => String(hook.command).includes("pause.js")),
+  );
+  assert.match(String(codexPause?.hooks?.[0]?.command), /pause\.js/);
+  assert.equal(codexPause?.hooks?.[0]?.timeout, 600);
   assert.equal(codexJson.hooks.PostToolUse[0].hooks.length, 1);
 
   const cursorJson = JSON.parse(cursorWrite.contents);
@@ -514,6 +524,52 @@ test("pause hook is added beside notify and a second install is idempotent", () 
     second.writes.map((write) => path.basename(write.path)).sort(),
     ["notify.js", "pause.js", "plugin.json"],
   );
+});
+
+test("reinstall rewrites an old Claude matcher so Bash and PowerShell notify", () => {
+  const home = path.join("/tmp", "guard-home-upgrade");
+  const nodePath = "/usr/local/bin/node";
+  const command = `"${nodePath}" "${path.join(home, ".comprehension-guard", "notify.js")}"`;
+  const pause = `"${nodePath}" "${path.join(home, ".comprehension-guard", "pause.js")}"`;
+  const plan = planHookInstall({
+    homeDir: home,
+    nodePath,
+    scriptSource: "// notifier\n",
+    pauseSource: "// pause\n",
+    claude: {
+      kind: "ok",
+      value: {
+        hooks: {
+          PreToolUse: [{
+            matcher: "Edit|Write|NotebookEdit|MultiEdit",
+            hooks: [
+              { type: "command", command, timeout: 10 },
+              { type: "command", command: pause, timeout: 600 },
+            ],
+          }],
+          PostToolUse: [{
+            matcher: "Edit|Write|NotebookEdit|MultiEdit",
+            hooks: [{ type: "command", command, timeout: 10, async: true }],
+          }],
+        },
+      },
+    },
+    codex: { kind: "missing" },
+    cursor: { kind: "missing" },
+  });
+  const write = plan.writes.find((item) => item.path.endsWith(`${path.sep}.claude${path.sep}settings.json`));
+  assert.ok(write);
+  const settings = JSON.parse(write.contents);
+  const notify = settings.hooks.PreToolUse.find((group: { hooks: { command: string }[] }) =>
+    group.hooks.some((hook) => hook.command.includes("notify.js")),
+  );
+  const pauseGroup = settings.hooks.PreToolUse.find((group: { hooks: { command: string }[] }) =>
+    group.hooks.some((hook) => hook.command.includes("pause.js")),
+  );
+  assert.equal(notify.matcher, "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell");
+  assert.equal(settings.hooks.PostToolUse[0].matcher, "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell");
+  assert.equal(pauseGroup.matcher, "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell");
+  assert.equal(String(pauseGroup.matcher).includes("Bash"), true);
 });
 
 test("a Gemini CLI AfterTool write becomes one edit and a BeforeTool does not", () => {
@@ -696,3 +752,20 @@ function listen(onBody: (body: unknown) => void): Promise<{ port: number; server
 function closeServer(server: Server): Promise<void> {
   return new Promise((resolve) => server.close(() => resolve()));
 }
+
+test("shell write targets, ignore list, and watchable source paths", () => {
+  assert.deepEqual(shellWriteTargets("cat > src/app.py <<'EOF'\nprint(1)\nEOF"), ["src/app.py"]);
+  assert.ok(shellWriteTargets("python -c \"open('src/app.py','w').write('x')\"").length === 0);
+  assert.ok(shellWriteTargets("sed -i 's/a/b/' src/app.py").includes("src/app.py"));
+  assert.ok(shellWriteTargets("cp tmp.py src/app.py").includes("src/app.py"));
+  assert.equal(isIgnoredCodePath("C:/proj/.ruff_cache/x"), true);
+  assert.equal(isIgnoredCodePath("C:/proj/results/out.md"), true);
+  assert.equal(isIgnoredCodePath("C:/proj/src/app.py"), false);
+  assert.equal(isWatchableSourcePath("C:/proj/src/app.py"), true);
+  assert.equal(isWatchableSourcePath("C:/proj/results/out.md"), false);
+  assert.equal(isWatchableSourcePath("C:/proj/readme.txt"), false);
+  const watcherBatch = ["C:/proj/src/a.py", "C:/proj/src/b.py", "C:/proj/.ruff_cache/x", "C:/proj/results/out.md"].filter(isWatchableSourcePath);
+  assert.equal(watcherBatch.length, 2);
+  assert.equal(shouldQuizDiskBurst(watcherBatch.length), true);
+  assert.equal(shouldQuizDiskBurst(22, true), false);
+});

@@ -127,6 +127,7 @@ export type SettingsEvent = Envelope & {
   nonCriticalPassFraction: number;
   maxFollowups: number;
   checkPreset: string;
+  agentPause: boolean;
   preferredLanguage: string;
   strictness: string;
   examDate: string;
@@ -312,6 +313,7 @@ export function isSettingsEvent(v: unknown): v is SettingsEvent {
     && unit(v.nonCriticalPassFraction)
     && atLeast(v.maxFollowups, 1)
     && typeof v.checkPreset === "string" && presets.has(v.checkPreset)
+    && (v.agentPause === undefined || typeof v.agentPause === "boolean")
     && str(v.preferredLanguage, 200)
     && typeof v.strictness === "string" && strictnessLevels.has(v.strictness)
     && str(v.examDate, 200)

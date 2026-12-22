@@ -378,6 +378,7 @@ function settingsSnapshot(context: vscode.ExtensionContext, updatedAt = Date.now
     nonCriticalPassFraction: config.get<number>("nonCriticalPassFraction", 0.5) ?? 0.5,
     maxFollowups: config.get<number>("maxFollowups", 3) ?? 3,
     checkPreset: config.get<string>("checkPreset", "standard") ?? "standard",
+    agentPause: config.get<boolean>("agentPause", true) ?? true,
     preferredLanguage: config.get<string>("preferredLanguage", "") ?? "",
     strictness: config.get<string>("strictness", "standard") || "standard",
     examDate: profile.examDate ?? "",
@@ -423,6 +424,7 @@ async function applyRemoteSettings(context: vscode.ExtensionContext, event: Sett
       ["nonCriticalPassFraction", event.nonCriticalPassFraction],
       ["maxFollowups", event.maxFollowups],
       ["checkPreset", event.checkPreset],
+      ["agentPause", event.agentPause !== false],
       ["preferredLanguage", event.preferredLanguage],
       ["strictness", event.strictness],
     ];
@@ -471,6 +473,7 @@ async function pullSetup(context: vscode.ExtensionContext): Promise<void> {
           nonCriticalPassFraction: Number(setup.nonCriticalPassFraction) || 0.5,
           maxFollowups: Number(setup.maxFollowups) || 3,
           checkPreset: String(setup.checkPreset ?? "standard"),
+          agentPause: setup.agentPause !== false,
           preferredLanguage: String(setup.preferredLanguage ?? ""),
           strictness: String(setup.strictness ?? "standard"),
           examDate: String(setup.examDate ?? ""),

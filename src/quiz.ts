@@ -289,6 +289,7 @@ async function runComprehensionGateBody(
   const maxFollowups = getMaxFollowups();
   const judgeConfigId = getJudgeConfigId();
 
+  let eliminatedChoices: number[] = [];
   let lastStudentAnswer = "";
   let lastFeedback = "";
   let lastMisconception = "";
@@ -439,27 +440,37 @@ async function runComprehensionGateBody(
       }
 
       if (payload.type === "dispute") {
-        const reported = await saveMisgradeReport(context, {
-          timestamp: Date.now(),
-          language: lang,
-          question: question.question,
-          studentAnswer: payload.answer?.trim() || lastStudentAnswer,
-          feedback: lastFeedback,
-          snippetPreview: snippet.slice(0, 2000),
-          conceptTags: question.conceptTags,
-          judgeConfigId,
-        });
-        await recordAttempt(true, "disputed", lastCriterionResults);
         view.close();
-        vscode.window.showInformationMessage(
-          "Comprehension Guard: counted as correct. " + reported.detail,
-        );
+        try {
+          const reported = await saveMisgradeReport(context, {
+            timestamp: Date.now(),
+            language: lang,
+            question: question.question,
+            studentAnswer: payload.answer?.trim() || lastStudentAnswer,
+            feedback: lastFeedback,
+            snippetPreview: snippet.slice(0, 2000),
+            conceptTags: question.conceptTags,
+            judgeConfigId,
+          });
+          await recordAttempt(true, "disputed", lastCriterionResults);
+          void vscode.window.showInformationMessage(
+            "Comprehension Guard: counted as correct. " + reported.detail,
+          );
+        } catch {
+          void vscode.window.showWarningMessage(
+            "Comprehension Guard: counted as correct, but the result could not be saved.",
+          );
+        }
         return true;
       }
 
       if (payload.type === "cancel") {
         await restoreDebug(debug);
-        await recordAttempt(false, "fail");
+        try {
+          await recordAttempt(false, "fail");
+        } catch {
+          // Closing still has to fail the check so the held code is removed.
+        }
         view.close();
         vscode.window.setStatusBarMessage(
           "Comprehension Guard: quiz closed. The code was removed.",
@@ -501,6 +512,7 @@ async function runComprehensionGateBody(
           meta?.lock?.resume();
         }
         question = replacement;
+        eliminatedChoices = [];
         resetDashboardQuestion();
         view.showQuestion(question);
         continue;
@@ -570,19 +582,13 @@ async function runComprehensionGateBody(
         }
 
         followups += 1;
-        lastFeedback = "That option is not correct. Look at the code again and try another.";
+        lastFeedback = "That option is not correct.";
+        if (!eliminatedChoices.includes(selectedIndex)) {
+          eliminatedChoices.push(selectedIndex);
+        }
 
         if (followups <= maxFollowups) {
-          view.showFeedback({
-            message: lastFeedback,
-            allowDispute: true,
-            passed: false,
-            allowNextQuestion: followups < maxFollowups,
-            correctOption:
-              typeof question.correctIndex === "number" && question.options
-                ? question.options[question.correctIndex]
-                : undefined,
-          });
+          view.showQuestion(question, undefined, eliminatedChoices);
           continue;
         }
 
@@ -625,14 +631,51 @@ async function runComprehensionGateBody(
       }
 
       view.beginGrade();
-      const res = await judge({
-        context,
-        snippet,
-        language: lang,
-        question,
-        studentAnswer: payload.answer ?? "",
-      });
-      view.endGrade();
+      const gradeAbort = new AbortController();
+      let stopInterrupt = () => {};
+      let res;
+      try {
+        const judged = judge({
+          context,
+          snippet,
+          language: lang,
+          question,
+          studentAnswer: payload.answer ?? "",
+          signal: gradeAbort.signal,
+        });
+        const interrupted = new Promise<"cancel" | "bypass">((resolve) => {
+          stopInterrupt = view.onInterrupt((kind) => {
+            gradeAbort.abort();
+            resolve(kind);
+          });
+        });
+        const winner = await Promise.race([
+          judged.then((result) => ({ kind: "judge" as const, result })),
+          interrupted.then((kind) => ({ kind: "interrupt" as const, interrupt: kind })),
+        ]);
+        if (winner.kind === "interrupt") {
+          if (winner.interrupt === "bypass") {
+            await recordAttempt(false, "bypass");
+            view.close();
+            return true;
+          }
+          try {
+            await recordAttempt(false, "fail");
+          } catch {
+            // Closing still has to fail the check so the held code is removed.
+          }
+          view.close();
+          vscode.window.setStatusBarMessage(
+            "Comprehension Guard: quiz closed. The code was removed.",
+            4000,
+          );
+          return false;
+        }
+        res = winner.result;
+      } finally {
+        stopInterrupt();
+        view.endGrade();
+      }
 
       const interrupt = takeQuizBypass() ? "bypass" : view.pollInterrupt();
       if (interrupt === "bypass") {
@@ -645,7 +688,11 @@ async function runComprehensionGateBody(
         return true;
       }
       if (interrupt === "cancel") {
-        await recordAttempt(false, "fail");
+        try {
+          await recordAttempt(false, "fail");
+        } catch {
+          // Closing still has to fail the check so the held code is removed.
+        }
         view.close();
         vscode.window.setStatusBarMessage(
           "Comprehension Guard: quiz closed. The code was removed.",
@@ -793,7 +840,7 @@ export async function runSession(
       });
     };
     view.showQuestion(question, { index: questionIndex, total: input.questions.length });
-    const action = await waitForQuizAction(view);
+    let action = await waitForQuizAction(view);
     if (action.type === "cancel") {
       await saveUnscored("ungraded", "Check closed before grading.");
       view.close();
@@ -813,6 +860,7 @@ export async function runSession(
     let misconception = "";
     let missed: { text: string; evidence?: string }[] = [];
     let failMessage = FALLBACK_MISS;
+    let disputed = false;
     if (question.kind === "multiple-choice") {
       passed = gradeMcq(question, action.selectedIndex ?? -1);
       score = passed ? 1 : 0;
@@ -870,6 +918,36 @@ export async function runSession(
       }
       score = passed ? 1 : 0;
     }
+    if (!passed) {
+      view.showFeedback({
+        message: ungraded
+          ? "Grading failed, so this answer was not scored."
+          : missed.length > 0
+            ? missed.map((item) => item.text).join(" ")
+            : question.kind === "free-text"
+              ? failMessage
+              : "Not quite. The next question is coming, or try to remember this one.",
+        missed,
+        passed: false,
+        allowDispute: !ungraded,
+        allowNextQuestion: questionIndex < input.questions.length,
+      });
+      const follow = await waitForQuizAction(view);
+      if (follow.type === "cancel") {
+        failed = true;
+      } else if (follow.type === "bypass" || follow.type === "explain") {
+        await saveUnscored(follow.type === "bypass" ? "bypass" : "explained");
+        view.close();
+        return true;
+      } else if (follow.type === "dispute" && !ungraded) {
+        disputed = true;
+        passed = true;
+        score = 1;
+      }
+      if (follow.type === "cancel") {
+        action = follow;
+      }
+    }
     const record: AttemptRecord = {
       timestamp: Date.now(),
       language: input.language ?? "",
@@ -877,7 +955,7 @@ export async function runSession(
       mode: question.kind === "multiple-choice" ? "multiple-choice" : "free-text",
       conceptTags: question.conceptTags,
       passed,
-      outcome: ungraded ? "ungraded" : passed ? "pass" : "fail",
+      outcome: disputed ? "disputed" : ungraded ? "ungraded" : passed ? "pass" : "fail",
       followups: 0,
       judgeConfigId: getJudgeConfigId(),
       score: ungraded ? undefined : score,
@@ -885,6 +963,7 @@ export async function runSession(
       filePath: input.filePath,
       topic: input.topic,
       misconceptions: misconception ? [misconception] : [],
+      appealed: disputed,
     };
     await addAttempt(context, record);
     noteDogfood(context, {
@@ -895,9 +974,10 @@ export async function runSession(
       filePath: record.filePath,
     });
     const masteryAfter = ungraded ? undefined : await rememberCheck(context, record);
-    const answer = question.kind === "multiple-choice" ? question.options?.[action.selectedIndex ?? -1] ?? ""
-      : question.kind === "ordering" ? (action.order ?? []).map(i => question.items?.[i] ?? String(i)).join(" → ")
-      : action.answer ?? "";
+    const submitted = action.type === "submit" ? action : undefined;
+    const answer = question.kind === "multiple-choice" ? question.options?.[submitted?.selectedIndex ?? -1] ?? ""
+      : question.kind === "ordering" ? (submitted?.order ?? []).map((i) => question.items?.[i] ?? String(i)).join(" → ")
+      : submitted?.answer ?? "";
     await logReview(context, {
       eventId: checkId,
       concepts: record.conceptTags,
@@ -907,7 +987,7 @@ export async function runSession(
       mode: question.kind,
       shape: input.shape ?? "general",
       groupId,
-      outcome: ungraded ? "ungraded" : passed ? "pass" : "fail",
+      outcome: disputed ? "disputed" : ungraded ? "ungraded" : passed ? "pass" : "fail",
       score: ungraded ? undefined : score,
       passed: ungraded ? undefined : passed,
       followups: 0,
@@ -915,7 +995,9 @@ export async function runSession(
       filePath: record.filePath,
       question: question.question,
       studentAnswer: answer,
-      feedback: ungraded
+      feedback: disputed
+        ? "Counted as correct."
+        : ungraded
         ? "Grader could not decide."
         : passed
           ? "Correct."
@@ -931,17 +1013,10 @@ export async function runSession(
     });
     if (!passed) {
       failed = true;
-      view.showFeedback({
-        message: ungraded
-          ? "Grading failed, so this answer was not scored."
-          : missed.length > 0
-            ? missed.map((item) => item.text).join(" ")
-            : question.kind === "free-text"
-              ? failMessage
-              : "Not quite. The next question is coming, or try to remember this one.",
-        missed,
-        passed: false,
-      });
+    }
+    if (action.type === "cancel") {
+      view.close();
+      return false;
     }
   }
   view.close();

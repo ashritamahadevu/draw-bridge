@@ -151,6 +151,7 @@ export function setupAsSettings(record: SetupRecord): Record<string, unknown> {
     nonCriticalPassFraction: record.nonCriticalPassFraction,
     maxFollowups: record.maxFollowups,
     checkPreset: record.checkPreset,
+    agentPause: true,
     preferredLanguage: record.preferredLanguage,
     strictness: record.strictness,
     examDate: record.examDate,

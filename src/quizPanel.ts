@@ -12,7 +12,7 @@ export type QuizAction =
   | { type: "next_question" };
 
 export type QuizView = {
-  showQuestion(question: GeneratedQuestion, progress?: { index: number; total: number }): void;
+  showQuestion(question: GeneratedQuestion, progress?: { index: number; total: number }, eliminated?: number[]): void;
   showFeedback(opts: {
     message: string;
     missed?: { text: string; evidence?: string }[];
@@ -342,6 +342,14 @@ function getWebviewHtml(
     .mcq-option:has(input:checked) { border-color: #74ab7b; background: rgba(116,171,123,0.10); }
     .mcq-option input:focus-visible + .mcq-radio { outline: 3px solid #c8e4cc; outline-offset: 4px; }
     .mcq-option input:disabled ~ * { cursor: default; }
+    .mcq-option.is-eliminated {
+      cursor: default;
+      opacity: 0.55;
+      border-color: rgba(116,171,123,0.16);
+    }
+    .mcq-option.is-eliminated .mcq-option-text { text-decoration: line-through; }
+    .mcq-option.is-eliminated:hover { border-color: rgba(116,171,123,0.16); background: transparent; }
+    .mcq-option.is-eliminated:hover .mcq-radio { transform: none; }
 
     /* Ordering */
     .ordering-row {
@@ -1061,10 +1069,11 @@ function getWebviewHtml(
 
   function showScreen(id) {
     if (id === "screen-question") resetBridge();
-    for (var i = 0; i < SCREEN_IDS.length; i++) {
-      var el = document.getElementById(SCREEN_IDS[i]);
+    var hideIds = SCREEN_IDS.concat(["screen-difficulty", "screen-flow-loading", "screen-intro", "screen-goblin", "screen-chat"]);
+    for (var i = 0; i < hideIds.length; i++) {
+      var el = document.getElementById(hideIds[i]);
       if (!el) continue;
-      if (SCREEN_IDS[i] === id) {
+      if (hideIds[i] === id) {
         el.classList.remove("hidden");
       } else {
         el.classList.add("hidden");
@@ -1134,12 +1143,17 @@ function getWebviewHtml(
       leg.textContent = payload.questionText || "Choose an answer";
       fs.appendChild(leg);
       var grid = document.createElement("div"); grid.className = "mcq-options";
+      var eliminated = Array.isArray(payload.eliminated) ? payload.eliminated : [];
       payload.options.forEach(function (opt, idx) {
         var lbl = document.createElement("label"); lbl.className = "mcq-option";
         var inp = document.createElement("input");
         inp.type = "radio"; inp.name = "mcq"; inp.value = String(idx);
         var radio = document.createElement("span"); radio.className = "mcq-radio"; radio.setAttribute("aria-hidden", "true");
-        var txt = document.createElement("span"); txt.textContent = opt;
+        var txt = document.createElement("span"); txt.className = "mcq-option-text"; txt.textContent = opt;
+        if (eliminated.indexOf(idx) >= 0) {
+          inp.disabled = true;
+          lbl.classList.add("is-eliminated");
+        }
         lbl.appendChild(inp); lbl.appendChild(radio); lbl.appendChild(txt);
         grid.appendChild(lbl);
       });
@@ -1216,6 +1230,7 @@ function getWebviewHtml(
         resultContinueBtn.classList.add("hidden");
       }
       retriggerAnimation(document.getElementById("goblin-correct-img"), "correct-reveal");
+      validationMsgEl.textContent = "";
       showScreen("screen-result-correct");
       return;
     }
@@ -1256,12 +1271,14 @@ function getWebviewHtml(
         disputeBtn.classList.add("hidden");
       }
       retriggerAnimation(document.getElementById("goblin-wrong-img"), "wrong-reveal");
+      validationMsgEl.textContent = "";
       showScreen("screen-result-incorrect");
       return;
     }
 
     /* Validation / other — stay on question screen with inline message */
     validationMsgEl.textContent = payload.message || "";
+    if (submitBtn) submitBtn.disabled = false;
     showScreen("screen-question");
   }
 
@@ -1359,6 +1376,9 @@ function getWebviewHtml(
     if (checked) { checked.checked = false; }
     var ta = document.getElementById("answer-input");
     if (ta) { ta.value = ""; }
+    validationMsgEl.textContent = "";
+    if (submitBtn) submitBtn.disabled = false;
+    setGoblinState(URI_SLEEP, true);
     showScreen("screen-question");
     setTimeout(function () {
       var ta2 = document.getElementById("answer-input");
@@ -1375,6 +1395,9 @@ function getWebviewHtml(
   });
 
   disputeBtn.addEventListener("click", function () {
+    if (disputeBtn.disabled) return;
+    disputeBtn.disabled = true;
+    disputeBtn.textContent = "Counting as correct…";
     vscode.postMessage({ type: "dispute", answer: lastAnswer });
   });
 
@@ -1479,6 +1502,10 @@ function getWebviewHtml(
     } else if (msg.type === "showFeedback") {
       if (submitBtn) submitBtn.disabled = false;
       showFeedback(msg);
+    } else if (msg.type === "gradingRejected") {
+      if (submitBtn) submitBtn.disabled = false;
+      validationMsgEl.textContent = "";
+      showScreen("screen-question");
     }
   });
 </script>
@@ -1499,20 +1526,24 @@ export function createQuizPanel(
     ? [vscode.Uri.joinPath(extensionUri, "media")]
     : [];
 
-  const panel = vscode.window.createWebviewPanel(
+  let panel = vscode.window.createWebviewPanel(
     "comprehensionGuard.quiz",
     "Comprehension check",
     { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false },
     { enableScripts: true, retainContextWhenHidden: true, localResourceRoots },
   );
   panel.reveal(vscode.ViewColumn.Beside, false);
+  let intentionalClose = false;
+  let quizColumn = panel.viewColumn ?? vscode.ViewColumn.Beside;
+  let lastMessage: unknown;
+  let restoring = false;
 
   const makeUri = (file: string): string =>
     extensionUri
       ? panel.webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "media", file)).toString()
       : "";
 
-  const uris: MediaUris = {
+  const readUris = (): MediaUris => ({
     goblinSleep:   makeUri("goblin-sleep.png"),
     goblinIdle:    makeUri("goblin-idle.png"),
     goblinCorrect: makeUri("goblin-correct.png"),
@@ -1533,7 +1564,9 @@ export function createQuizPanel(
     dot2b:         makeUri("9e436.svg"),
     dot3:          makeUri("a365e.svg"),
     dotEmpty:      makeUri("a822a.svg"),
-  };
+  });
+
+  let uris = readUris();
 
   let disposed = false;
   let ready = false;
@@ -1551,8 +1584,93 @@ export function createQuizPanel(
 
   const post = (message: unknown): void => {
     if (disposed) return;
+    lastMessage = message;
     if (!ready) { queued.push(message); return; }
     void panel.webview.postMessage(message);
+  };
+
+  const wirePanel = (): void => {
+    panel.webview.onDidReceiveMessage((message: unknown) => {
+      if (disposed || !message || typeof message !== "object") return;
+      const msg = message as { type?: string; answer?: string; selectedIndex?: number; order?: number[] };
+      if (msg.type === "ready") {
+        ready = true;
+        const replay = lastMessage ? [lastMessage] : queued.splice(0);
+        queued.length = 0;
+        for (const item of replay) {
+          void panel.webview.postMessage(item);
+        }
+        return;
+      }
+      if (msg.type === "bypass") { emitInterrupt("bypass"); resolvePending({ type: "bypass" }); return; }
+      if (msg.type === "explain") { resolvePending({ type: "explain" }); return; }
+      if (msg.type === "cancel") { resolvePending({ type: "cancel" }); return; }
+      if (msg.type === "next_question") { resolvePending({ type: "next_question" }); return; }
+      if (msg.type === "dispute") {
+        resolvePending({ type: "dispute", answer: typeof msg.answer === "string" ? msg.answer : "" });
+        return;
+      }
+      if (msg.type === "report") {
+        void vscode.commands.executeCommand("comprehensionGuard.reportProblem");
+        return;
+      }
+      if (msg.type !== "submit") return;
+      if (grading) {
+        post({ type: "gradingRejected" });
+        return;
+      }
+      resolvePending({
+        type: "submit",
+        answer: typeof msg.answer === "string" ? msg.answer : undefined,
+        selectedIndex:
+          typeof msg.selectedIndex === "number" && Number.isFinite(msg.selectedIndex)
+            ? msg.selectedIndex : undefined,
+        order: Array.isArray(msg.order)
+          ? msg.order.filter((item) => typeof item === "number") : undefined,
+      });
+    });
+
+    panel.onDidChangeViewState(() => {
+      quizColumn = panel.viewColumn ?? quizColumn;
+      const editorTookColumn = vscode.window.visibleTextEditors.some(
+        (editor) => editor.viewColumn === quizColumn,
+      );
+      if (!disposed && !panel.visible && !intentionalClose && editorTookColumn) {
+        panel.reveal(vscode.ViewColumn.Beside, true);
+      }
+    });
+
+    panel.onDidDispose(() => {
+      if (intentionalClose || restoring) {
+        disposed = true;
+        emitInterrupt("cancel");
+        resolvePending({ type: "cancel" });
+        return;
+      }
+      const editorTookColumn = vscode.window.visibleTextEditors.some(
+        (editor) => editor.viewColumn === quizColumn,
+      );
+      if (!editorTookColumn) {
+        disposed = true;
+        emitInterrupt("cancel");
+        resolvePending({ type: "cancel" });
+        return;
+      }
+      restoring = true;
+      ready = false;
+      panel = vscode.window.createWebviewPanel(
+        "comprehensionGuard.quiz",
+        "Comprehension check",
+        { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+        { enableScripts: true, retainContextWhenHidden: true, localResourceRoots },
+      );
+      quizColumn = panel.viewColumn ?? vscode.ViewColumn.Beside;
+      uris = readUris();
+      wirePanel();
+      panel.webview.html = getWebviewHtml(panel.webview, snippet, language, nonce, uris);
+      panel.reveal(vscode.ViewColumn.Beside, true);
+      restoring = false;
+    });
   };
 
   const resolvePending = (value: QuizAction): void => {
@@ -1565,50 +1683,21 @@ export function createQuizPanel(
     queuedAction = value;
   };
 
-  panel.webview.onDidReceiveMessage((message: unknown) => {
-    if (disposed || !message || typeof message !== "object") return;
-    const msg = message as { type?: string; answer?: string; selectedIndex?: number; order?: number[] };
-    if (msg.type === "ready") {
-      ready = true;
-      for (const queuedMessage of queued.splice(0)) {
-        void panel.webview.postMessage(queuedMessage);
-      }
-      return;
-    }
-    if (msg.type === "bypass") { emitInterrupt("bypass"); resolvePending({ type: "bypass" }); return; }
-    if (msg.type === "explain") { resolvePending({ type: "explain" }); return; }
-    if (msg.type === "cancel") { resolvePending({ type: "cancel" }); return; }
-    if (msg.type === "next_question") { resolvePending({ type: "next_question" }); return; }
-    if (msg.type === "dispute") {
-      resolvePending({ type: "dispute", answer: typeof msg.answer === "string" ? msg.answer : "" });
-      return;
-    }
-    if (msg.type === "report") {
-      void vscode.commands.executeCommand("comprehensionGuard.reportProblem");
-      return;
-    }
-    if (msg.type !== "submit" || grading) return;
-    resolvePending({
-      type: "submit",
-      answer: typeof msg.answer === "string" ? msg.answer : undefined,
-      selectedIndex:
-        typeof msg.selectedIndex === "number" && Number.isFinite(msg.selectedIndex)
-          ? msg.selectedIndex : undefined,
-      order: Array.isArray(msg.order)
-        ? msg.order.filter((item) => typeof item === "number") : undefined,
-    });
-  });
-
-  panel.onDidDispose(() => {
-    disposed = true;
-    emitInterrupt("cancel");
-    resolvePending({ type: "cancel" });
-  });
-
+  wirePanel();
   panel.webview.html = getWebviewHtml(panel.webview, snippet, language, nonce, uris);
 
+  const editorLayout = vscode.window.onDidChangeVisibleTextEditors(() => {
+    if (disposed || intentionalClose || restoring) return;
+    const editorTookColumn = vscode.window.visibleTextEditors.some(
+      (editor) => editor.viewColumn === quizColumn,
+    );
+    if (!panel.visible && editorTookColumn) {
+      panel.reveal(vscode.ViewColumn.Beside, true);
+    }
+  });
+
   return {
-    showQuestion(question: GeneratedQuestion, nextProgress?: { index: number; total: number }): void {
+    showQuestion(question: GeneratedQuestion, nextProgress?: { index: number; total: number }, eliminated?: number[]): void {
       if (disposed) return;
       if (nextProgress) shownProgress = nextProgress;
       post({
@@ -1617,6 +1706,7 @@ export function createQuizPanel(
         questionText: question.question,
         options: question.options ?? [],
         items: question.items ?? [],
+        eliminated: eliminated ?? [],
         progressIndex: shownProgress?.index ?? 1,
         progressTotal: shownProgress?.total ?? 1,
       });
@@ -1685,6 +1775,8 @@ export function createQuizPanel(
     },
 
     close(): void {
+      intentionalClose = true;
+      editorLayout.dispose();
       if (!disposed) panel.dispose();
     },
   };

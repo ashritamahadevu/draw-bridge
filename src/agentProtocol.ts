@@ -7,19 +7,30 @@ import * as path from "path";
  */
 
 export const DISK_FALLBACK_MAX_FILES = 3;
+/** An agent shell batch can touch more files than one edit, but a checkout touches far more. */
+export const AGENT_BURST_MAX_FILES = 20;
 
-/** A git checkout or pull touches many files at once; an agent edit usually does not. */
-export function shouldQuizDiskBurst(fileCount: number): boolean {
-  return fileCount > 0 && fileCount <= DISK_FALLBACK_MAX_FILES;
+/**
+ * A git checkout or pull touches many files at once, and usually also touches
+ * `.git/HEAD` or the index. An agent shell batch is smaller and stays inside the workspace.
+ */
+export function shouldQuizDiskBurst(fileCount: number, gitMetaChanged = false): boolean {
+  if (gitMetaChanged || fileCount <= 0) {
+    return false;
+  }
+  return fileCount <= AGENT_BURST_MAX_FILES;
 }
 export const DISK_FALLBACK_DELAY_MS = 800;
 export const EVENT_MAX_AGE_MS = 3 * 60 * 1000;
 export const QUIZ_SNIPPET_MAX = 24_000;
 
-const CLAUDE_MATCHER = "Edit|Write|NotebookEdit|MultiEdit";
-const CODEX_MATCHER = "apply_patch|Edit|Write";
-/** Gemini CLI matchers are regular expressions. Shell writes stay out. */
-const GEMINI_MATCHER = "write_file|replace";
+const CLAUDE_MATCHER = "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell";
+const CLAUDE_PAUSE_MATCHER = CLAUDE_MATCHER;
+const CODEX_MATCHER = "apply_patch|Edit|Write|Bash|shell";
+const CODEX_PAUSE_MATCHER = CODEX_MATCHER;
+/** Gemini CLI matchers are regular expressions. */
+const GEMINI_MATCHER = "write_file|replace|run_shell_command|Shell";
+const GEMINI_PAUSE_MATCHER = GEMINI_MATCHER;
 /** Gemini counts hook timeouts in milliseconds. Claude and Codex count seconds. */
 const GEMINI_NOTIFY_TIMEOUT_MS = 30_000;
 const GEMINI_PAUSE_TIMEOUT_MS = 600_000;
@@ -146,15 +157,11 @@ export function diffAddedText(previous: string, next: string): string {
   return added.join("\n");
 }
 
+const IGNORED_DIR = /(?:^|\/)(?:node_modules|\.git|dist|out|\.comprehension-guard|\.venv|venv|__pycache__|\.ruff_cache|\.mypy_cache|\.pytest_cache|build|results|logs|data)(?:\/|$)/;
+
 export function isIgnoredCodePath(fsPath: string): boolean {
   const normed = fsPath.replace(/\\/g, "/");
-  if (
-    normed.includes("/node_modules/") ||
-    normed.includes("/.git/") ||
-    normed.includes("/dist/") ||
-    normed.includes("/out/") ||
-    normed.includes("/.comprehension-guard/")
-  ) {
+  if (IGNORED_DIR.test(normed)) {
     return true;
   }
   const base = normed.slice(normed.lastIndexOf("/") + 1);
@@ -163,6 +170,61 @@ export function isIgnoredCodePath(fsPath: string): boolean {
     base === "yarn.lock" ||
     base === "pnpm-lock.yaml"
   );
+}
+
+const SOURCE_EXT = /\.(?:[cm]?[jt]sx?|py|pyi|java|kt|kts|go|rs|c|cc|cpp|cxx|h|hpp|cs|rb|php|swift|scala|sh|bash|zsh|ps1|sql|vue|svelte)$/i;
+
+/** Watcher events only quiz source files. Caches, results, and binaries stay out. */
+export function isWatchableSourcePath(fsPath: string): boolean {
+  if (!fsPath.trim() || isIgnoredCodePath(fsPath)) {
+    return false;
+  }
+  const base = fsPath.replace(/\\/g, "/").split("/").pop() ?? "";
+  return SOURCE_EXT.test(base);
+}
+
+export function isGitMetaPath(fsPath: string): boolean {
+  const normed = fsPath.replace(/\\/g, "/");
+  return /(?:^|\/)\.git\/(?:HEAD|index|ORIG_HEAD|FETCH_HEAD)$/.test(normed);
+}
+
+const SHELL_TOOL = /^(?:bash|shell|powershell|pwsh|exec|run_shell_command|terminal)$/i;
+
+export function isShellTool(name: string): boolean {
+  return SHELL_TOOL.test(name.trim());
+}
+
+/** Paths a shell command is likely to write. Best effort; the watcher is the net. */
+export function shellWriteTargets(command: string): string[] {
+  if (!command.trim()) {
+    return [];
+  }
+  const found = new Set<string>();
+  const add = (raw: string | undefined) => {
+    const value = (raw ?? "").trim().replace(/^['"]|['"]$/g, "");
+    if (!value || value.startsWith("-") || value === "/dev/null" || value.includes("*")) {
+      return;
+    }
+    found.add(value);
+  };
+  const redirect = /(?:^|[\s;|&])(?:\d*)>{1,2}\s*([^\s;|&]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = redirect.exec(command))) {
+    add(match[1]);
+  }
+  const tee = /\btee(?:\s+-a)?\s+([^\s;|&]+)/g;
+  while ((match = tee.exec(command))) {
+    add(match[1]);
+  }
+  const inplace = /\b(?:sed|perl)\s+(?:-[^\s]*i[^\s]*\s+)+(?:-e\s+)?(?:'[^']*'|"[^"]*"|\S+)\s+([^\s;|&]+)/g;
+  while ((match = inplace.exec(command))) {
+    add(match[1]);
+  }
+  const copy = /\b(?:cp|mv|copy|move)\s+(?:-[^\s]+\s+)*([^\s;|&]+)\s+([^\s;|&]+)/g;
+  while ((match = copy.exec(command))) {
+    add(match[2]);
+  }
+  return [...found];
 }
 
 export function isFreshEvent(
@@ -1032,14 +1094,14 @@ function detectAgent(payload: Record<string, unknown>, toolName: string): string
   if (stringField(payload, "event") === "PreToolUse" || stringField(payload, "event") === "PostToolUse") {
     return "goose";
   }
-  if (typeof payload.permission_mode === "string") {
-    return "droid";
-  }
   if (!eventName && (payload.model_id || payload.conversation_id || payload.generation_id)) {
     return "cursor";
   }
   if (eventName) {
     return "claude-code";
+  }
+  if (typeof payload.permission_mode === "string") {
+    return "droid";
   }
   return "unknown";
 }
@@ -1133,10 +1195,10 @@ function mergeClaudeSettings(
 ): { next: unknown; changed: boolean } {
   const { root, hooks, changed: createdHooks } = hooksObject(value, "Claude settings");
   let changed = createdHooks;
-  changed = upsertClaudeEvent(hooks, "PreToolUse", command, false) || changed;
-  changed = upsertClaudeEvent(hooks, "PostToolUse", command, true) || changed;
+  changed = upsertClaudeEvent(hooks, "PreToolUse", command, false, CLAUDE_MATCHER) || changed;
+  changed = upsertClaudeEvent(hooks, "PostToolUse", command, true, CLAUDE_MATCHER) || changed;
   if (pauseCommand) {
-    changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, CLAUDE_MATCHER) || changed;
+    changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, CLAUDE_PAUSE_MATCHER) || changed;
   }
   return { next: root, changed };
 }
@@ -1154,15 +1216,18 @@ function mergeGeminiSettings(
     upsertClaudeEvent(hooks, "AfterTool", command, false, GEMINI_MATCHER, GEMINI_NOTIFY_TIMEOUT_MS) || changed;
   if (pauseCommand) {
     changed =
-      upsertPauseHook(hooks, "BeforeTool", pauseCommand, GEMINI_MATCHER, GEMINI_PAUSE_TIMEOUT_MS) || changed;
+      upsertPauseHook(hooks, "BeforeTool", pauseCommand, GEMINI_PAUSE_MATCHER, GEMINI_PAUSE_TIMEOUT_MS) || changed;
   }
   changed = markSequential(hooks, "BeforeTool") || changed;
   return { next: root, changed };
 }
 
-const COPILOT_MATCHER = "Edit|Write";
-const DROID_MATCHER = "Create|Edit|ApplyPatch";
-const GOOSE_MATCHER = "^(write|edit)$";
+const COPILOT_MATCHER = "Edit|Write|Bash|PowerShell";
+const COPILOT_PAUSE_MATCHER = COPILOT_MATCHER;
+const DROID_MATCHER = "Create|Edit|ApplyPatch|Bash|Shell";
+const DROID_PAUSE_MATCHER = DROID_MATCHER;
+const GOOSE_MATCHER = "^(write|edit|shell|bash)$";
+const GOOSE_PAUSE_MATCHER = GOOSE_MATCHER;
 const ANTIGRAVITY_MATCHER = "write_to_file|replace_file_content|multi_replace_file_content";
 
 function mergeCopilotHooks(
@@ -1184,7 +1249,7 @@ function mergeCopilotHooks(
   changed = upsertFlatHook(hooks, "PreToolUse", notifyCommand, COPILOT_MATCHER, 30) || changed;
   changed = upsertFlatHook(hooks, "PostToolUse", notifyCommand, COPILOT_MATCHER, 30) || changed;
   if (pauseCommand) {
-    changed = upsertFlatHook(hooks, "PreToolUse", pauseCommand, COPILOT_MATCHER, 600) || changed;
+    changed = upsertFlatHook(hooks, "PreToolUse", pauseCommand, COPILOT_PAUSE_MATCHER, 600) || changed;
   }
   return { next: root, changed };
 }
@@ -1236,7 +1301,7 @@ function mergeDroidHooks(
   changed = upsertClaudeEvent(hooks, "PreToolUse", command, false, DROID_MATCHER, 30) || changed;
   changed = upsertClaudeEvent(hooks, "PostToolUse", command, true, DROID_MATCHER, 30) || changed;
   if (pauseCommand) {
-    changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, DROID_MATCHER, 600) || changed;
+    changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, DROID_PAUSE_MATCHER, 600) || changed;
   }
   if (wrapped) {
     root.hooks = hooks;
@@ -1255,7 +1320,7 @@ function mergeGooseHooks(
   changed = upsertClaudeEvent(hooks, "PreToolUse", command, false, GOOSE_MATCHER, 30) || changed;
   changed = upsertClaudeEvent(hooks, "PostToolUse", command, false, GOOSE_MATCHER, 30) || changed;
   if (pauseCommand) {
-    changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, GOOSE_MATCHER, 600) || changed;
+    changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, GOOSE_PAUSE_MATCHER, 600) || changed;
   }
   return { next: root, changed };
 }
@@ -1292,7 +1357,7 @@ function mergeCodexHooks(
   changed = upsertClaudeEvent(hooks, "PreToolUse", command, false, CODEX_MATCHER) || changed;
   changed = upsertClaudeEvent(hooks, "PostToolUse", command, true, CODEX_MATCHER) || changed;
   if (pauseCommand) {
-    changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, CODEX_MATCHER) || changed;
+    changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, CODEX_PAUSE_MATCHER) || changed;
   }
   return { next: root, changed };
 }
@@ -1377,23 +1442,28 @@ function upsertClaudeEvent(
       return group;
     }
     let groupChanged = false;
+    let ownsNotify = false;
     const nextHooks = rec.hooks.map((hook) => {
       const item = asRecord(hook);
       if (!item || !isNotifyCommand(item.command)) {
         return hook;
       }
       found = true;
+      ownsNotify = true;
       const refreshed = refreshHook(item, command, asyncHook, timeout);
       if (JSON.stringify(refreshed) !== JSON.stringify(item)) {
         groupChanged = true;
       }
       return refreshed;
     });
+    if (ownsNotify && rec.matcher !== matcher) {
+      groupChanged = true;
+    }
     if (!groupChanged) {
       return group;
     }
     changed = true;
-    return { ...rec, hooks: nextHooks };
+    return { ...rec, matcher: ownsNotify ? matcher : rec.matcher, hooks: nextHooks };
   });
   if (!found) {
     nextGroups.push({
@@ -1431,51 +1501,51 @@ function upsertPauseHook(
   const groups = Array.isArray(hooks[eventName]) ? [...(hooks[eventName] as unknown[])] : [];
   let found = false;
   let changed = !Array.isArray(hooks[eventName]);
+  const extracted: Record<string, unknown>[] = [];
   const nextGroups = groups.map((group) => {
     const rec = asRecord(group);
     if (!rec || !Array.isArray(rec.hooks)) {
       return group;
     }
+    const kept: unknown[] = [];
     let groupChanged = false;
-    const nextHooks = rec.hooks.map((hook) => {
+    for (const hook of rec.hooks) {
       const item = asRecord(hook);
       if (!item || !isPauseCommand(item.command)) {
-        return hook;
+        kept.push(hook);
+        continue;
       }
       found = true;
       const refreshed = refreshHook(item, command, false, timeout);
+      if (rec.matcher !== matcher) {
+        extracted.push(refreshed);
+        groupChanged = true;
+        continue;
+      }
       if (JSON.stringify(refreshed) !== JSON.stringify(item)) {
         groupChanged = true;
       }
-      return refreshed;
-    });
+      kept.push(refreshed);
+    }
     if (!groupChanged) {
       return group;
     }
     changed = true;
-    return { ...rec, hooks: nextHooks };
+    return { ...rec, hooks: kept };
+  }).filter((group) => {
+    const rec = asRecord(group);
+    return !rec || !Array.isArray(rec.hooks) || rec.hooks.length > 0;
   });
-  if (!found) {
-    const pauseHook = refreshHook({}, command, false, timeout);
-    const target = nextGroups.findIndex((group) => {
+  if (!found || extracted.length > 0) {
+    const pauseHook = extracted[0] ?? refreshHook({}, command, false, timeout);
+    const already = nextGroups.some((group) => {
       const rec = asRecord(group);
-      if (!rec || !Array.isArray(rec.hooks)) {
-        return false;
-      }
-      return rec.hooks.some((hook) => {
-        const item = asRecord(hook);
-        return !!item && isNotifyCommand(item.command);
-      });
+      return !!rec && rec.matcher === matcher && Array.isArray(rec.hooks) && rec.hooks.some((hook) => isPauseCommand(asRecord(hook)?.command));
     });
-    if (target >= 0) {
-      const rec = asRecord(nextGroups[target]);
-      if (rec && Array.isArray(rec.hooks)) {
-        nextGroups[target] = { ...rec, matcher: rec.matcher ?? matcher, hooks: [...rec.hooks, pauseHook] };
-      }
-    } else {
+    if (!already) {
       nextGroups.push({ matcher, hooks: [pauseHook] });
+      changed = true;
     }
-    changed = true;
   }
   hooks[eventName] = nextGroups;
   return changed;

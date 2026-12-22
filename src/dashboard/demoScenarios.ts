@@ -103,6 +103,7 @@ export function demoEvents(name: DemoScenario, now = Date.now()): DashboardEvent
     provider: "claude-cli", model: "", gradingMode: "free-text", nonCriticalPassFraction: 0.5,
     maxFollowups: 3,
     checkPreset: name === "struggling" ? "quick" : "standard",
+    agentPause: true,
     preferredLanguage: "", strictness: name === "strong" ? "strict" : "standard", examDate: "", interviewDate: "",
   });
   return events;

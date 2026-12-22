@@ -85,6 +85,7 @@ export async function runCliPrompt(
   prompt: string,
   model: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<{ text: string; command: string; ms: number }> {
   const spec = CLI_SPECS[provider];
   const started = Date.now();
@@ -93,7 +94,7 @@ export async function runCliPrompt(
   writeFileSync(promptFile, prompt, "utf8");
 
   try {
-    const text = await runSpec(spec, promptFile, model, timeoutMs);
+    const text = await runSpec(spec, promptFile, model, timeoutMs, signal);
     const trimmed = text.trim();
     if (!trimmed) {
       throw new Error(spec.command + " returned an empty response.");
@@ -112,6 +113,7 @@ function runSpec(
   promptFile: string,
   model: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<string> {
   const modelArgs = model.trim() ? [spec.modelFlag, model.trim()] : [];
   const commandArgs = [...spec.args, ...modelArgs];
@@ -120,9 +122,9 @@ function runSpec(
   }
 
   if (process.platform === "win32") {
-    return runInPowerShell(spec, commandArgs, promptFile, timeoutMs);
+    return runInPowerShell(spec, commandArgs, promptFile, timeoutMs, signal);
   }
-  return runDirect(spec, commandArgs, promptFile, timeoutMs);
+  return runDirect(spec, commandArgs, promptFile, timeoutMs, signal);
 }
 
 function runDirect(
@@ -130,6 +132,7 @@ function runDirect(
   commandArgs: string[],
   promptFile: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<string> {
   const { readFileSync } = require("fs") as typeof import("fs");
   const prompt = readFileSync(promptFile, "utf8");
@@ -139,7 +142,7 @@ function runDirect(
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
-    finishChild(child, spec, timeoutMs, resolve, reject);
+    finishChild(child, spec, timeoutMs, resolve, reject, signal);
     if (spec.delivery === "stdin") {
       child.stdin.write(prompt);
     }
@@ -152,6 +155,7 @@ function runInPowerShell(
   commandArgs: string[],
   promptFile: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<string> {
   const argList = commandArgs.map(psQuote).join(" ");
   const invoke =
@@ -176,7 +180,7 @@ function runInPowerShell(
         env: { ...process.env, CG_PROMPT_FILE: promptFile },
       },
     );
-    finishChild(child, spec, timeoutMs, resolve, reject);
+    finishChild(child, spec, timeoutMs, resolve, reject, signal);
   });
 }
 
@@ -186,6 +190,7 @@ function finishChild(
   timeoutMs: number,
   resolve: (text: string) => void,
   reject: (err: Error) => void,
+  signal?: AbortSignal,
 ): void {
   let stdout = "";
   let stderr = "";
@@ -193,6 +198,15 @@ function finishChild(
     killChild(child);
     reject(new Error(spec.command + " timed out after " + timeoutMs + "ms"));
   }, timeoutMs);
+  const onAbort = () => {
+    killChild(child);
+    reject(new Error(spec.command + " grading was cancelled"));
+  };
+  if (signal?.aborted) {
+    onAbort();
+  } else {
+    signal?.addEventListener("abort", onAbort, { once: true });
+  }
 
   child.stdout?.on("data", (chunk: Buffer) => {
     stdout += chunk.toString("utf8");
@@ -202,6 +216,7 @@ function finishChild(
   });
   child.on("error", (err) => {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT") {
       reject(new Error(spec.command + " is not installed."));
@@ -211,6 +226,11 @@ function finishChild(
   });
   child.on("close", (code) => {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+    if (signal?.aborted) {
+      reject(new Error(spec.command + " grading was cancelled"));
+      return;
+    }
     const detail = (stderr || stdout).replace(/\s+/g, " ").trim().slice(0, 240);
     if (/not recognized|command not found|No such file|ENOENT/i.test(detail)) {
       reject(new Error(spec.command + " is not installed."));

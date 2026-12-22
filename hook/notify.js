@@ -66,6 +66,49 @@ function pushPath(paths, filePath, cwd) {
   paths.add(abs);
 }
 
+function shellWriteTargets(command) {
+  const found = new Set();
+  const add = (raw) => {
+    const value = String(raw || "").trim().replace(/^['"]|['"]$/g, "");
+    if (!value || value.startsWith("-") || value === "/dev/null" || value.includes("*")) {
+      return;
+    }
+    found.add(value);
+  };
+  const redirect = /(?:^|[\s;|&])(?:\d*)>{1,2}\s*([^\s;|&]+)/g;
+  let match;
+  while ((match = redirect.exec(command))) {
+    add(match[1]);
+  }
+  const tee = /\btee(?:\s+-a)?\s+([^\s;|&]+)/g;
+  while ((match = tee.exec(command))) {
+    add(match[1]);
+  }
+  const inplace = /\b(?:sed|perl)\s+(?:-[^\s]*i[^\s]*\s+)+(?:-e\s+)?(?:'[^']*'|"[^"]*"|\S+)\s+([^\s;|&]+)/g;
+  while ((match = inplace.exec(command))) {
+    add(match[1]);
+  }
+  const copy = /\b(?:cp|mv|copy|move)\s+(?:-[^\s]+\s+)*([^\s;|&]+)\s+([^\s;|&]+)/g;
+  while ((match = copy.exec(command))) {
+    add(match[2]);
+  }
+  return [...found];
+}
+
+function toolName(payload) {
+  if (typeof payload.tool_name === "string" && payload.tool_name.trim()) {
+    return payload.tool_name.trim();
+  }
+  if (typeof payload.toolName === "string" && payload.toolName.trim()) {
+    return payload.toolName.trim();
+  }
+  return "";
+}
+
+function isShellTool(name) {
+  return /^(bash|shell|powershell|pwsh|exec|run_shell_command|terminal)$/i.test(name);
+}
+
 function collectPaths(payload) {
   const paths = new Set();
   const cwd = typeof payload.cwd === "string" ? payload.cwd : "";
@@ -85,6 +128,9 @@ function collectPaths(payload) {
       let match;
       while ((match = re.exec(input.command))) {
         pushPath(paths, match[1], cwd);
+      }
+      for (const target of shellWriteTargets(input.command)) {
+        pushPath(paths, target, cwd);
       }
     }
     if (Array.isArray(input.edits)) {
@@ -206,7 +252,7 @@ function postJson(body) {
     req.on("error", () => finish(false));
     req.on("timeout", () => {
       req.destroy();
-      finish(sent);
+      finish(false);
     });
     req.end(body);
     sent = true;
@@ -245,6 +291,19 @@ async function main() {
   const event = eventName(payload);
   if (process.argv.includes("--snapshot") || event === "PreToolUse" || event === "BeforeTool") {
     saveSnapshots(filePaths);
+    if (!isShellTool(toolName(payload))) {
+      return;
+    }
+    const active = JSON.stringify({
+      receivedAt: Date.now(),
+      agentActive: true,
+      snapshots: {},
+      payload: { hook_event_name: event, tool_name: toolName(payload), cwd: payload.cwd || "" },
+    });
+    const delivered = await postJson(active);
+    if (!delivered) {
+      writeInbox(active);
+    }
     return;
   }
   const snapshots = loadSnapshots(filePaths);

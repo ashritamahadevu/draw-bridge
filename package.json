@@ -210,6 +210,11 @@
           "minimum": 1,
           "description": "Maximum number of follow-up questions before a final decision."
         },
+        "comprehensionGuard.agentPause": {
+          "type": "boolean",
+          "default": true,
+          "description": "While a comprehension check is open, pause the coding agent until the check finishes."
+        },
         "comprehensionGuard.checkPreset": {
           "type": "string",
           "enum": [
@@ -218,7 +223,7 @@
             "deep"
           ],
           "default": "standard",
-          "description": "How the check is shown after the agent finishes. Tree-sitter scores the generated code and decides how many questions to ask. The model chooses each question type. Quick keeps that code out of the editor until the questions pass, then pastes it in. Standard and Deep highlight each planned chunk and lock it against edits and copying."
+          "description": "How the check is shown after the agent finishes. Tree-sitter scores the generated code and decides how many questions to ask. The model chooses each question type. The generated code stays in the editor and is highlighted until the questions pass. A failed or closed check removes that code."
         },
         "comprehensionGuard.preferredLanguage": {
           "type": "string",

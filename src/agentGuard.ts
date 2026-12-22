@@ -15,7 +15,10 @@ import {
   guardDirectory,
   hookTargetsWorkspace,
   isFreshEvent,
+  isGitMetaPath,
   isIgnoredCodePath,
+  isShellTool,
+  isWatchableSourcePath,
   looksBinary,
   normPath,
   parseConfigText,
@@ -79,6 +82,25 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
   let reviewTimer: ReturnType<typeof setTimeout> | undefined;
   let reviewActive = false;
   const reviewQueue: AgentEdit[] = [];
+  const checkWaiters: Array<() => void> = [];
+
+  const checkBusy = (): boolean =>
+    reviewActive || reviewQueue.length > 0 || reviewTimer !== undefined;
+
+  const releaseCheckWaiters = (): void => {
+    const waiters = checkWaiters.splice(0);
+    for (const wake of waiters) {
+      wake();
+    }
+  };
+
+  const waitForCheckIdle = async (): Promise<void> => {
+    while (checkBusy()) {
+      await new Promise<void>((resolve) => {
+        checkWaiters.push(resolve);
+      });
+    }
+  };
 
   const scheduleReview = (): void => {
     if (reviewTimer) {
@@ -108,6 +130,7 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
   const runSettledReview = async (): Promise<void> => {
     reviewTimer = undefined;
     if (reviewActive || reviewQueue.length === 0) {
+      releaseCheckWaiters();
       return;
     }
     const batch = collapseEdits(reviewQueue.splice(0));
@@ -120,6 +143,9 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
     try {
       const chosen = await chooseCheckPreset(context.extensionUri, readPreferences().preset);
       if (!chosen) {
+        rememberAgentNote(
+          "Comprehension Guard removed the code from the last check because the check was closed before it passed. The file is back to the version from before that write. A later write will be checked again.",
+        );
         for (const edit of batch) {
           await revertEdit(edit);
         }
@@ -142,9 +168,9 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
         void recordFileEdges(context, from, edges);
       }
       if (planned.chunks.length === 0) {
-        if (!planned.sawUnits) {
-          await runGeneralReview(context, batch);
-        }
+        // Tree-sitter can see units that score too low for a slot. Still ask
+        // about the whole change instead of closing after the depth choice.
+        await runGeneralReview(context, batch);
         return;
       }
       if (checkShapeFor(preferences) === "chunks") {
@@ -153,8 +179,11 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
         await runGeneralReview(context, batch, planned.chunks);
       }
     } catch {
+      rememberAgentNote(
+        "Comprehension Guard removed the code from the last check because the check could not finish. The file is back to the version from before that write. A later write will be checked again.",
+      );
       for (const edit of batch) {
-        await applyHeldEdit(edit);
+        await revertEdit(edit);
       }
     } finally {
       setQuizActive(false);
@@ -166,15 +195,27 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
       await vscode.commands.executeCommand("setContext", "comprehensionGuard.holdingCode", false);
       if (reviewQueue.length > 0) {
         scheduleReview();
+      } else {
+        releaseCheckWaiters();
       }
     }
   };
+
+  let agentActiveUntil = 0;
+  let gitMetaUntil = 0;
+  const markAgentActive = (): void => {
+    agentActiveUntil = Date.now() + 8000;
+  };
+  const agentIsActive = (): boolean => Date.now() < agentActiveUntil;
 
   const acceptHook = (body: unknown): void => {
     if (!isEnabled() || !acceptIncoming(body)) {
       return;
     }
-    if (!hookTargetsWorkspace(body, workspaceRoots())) {
+    if (shellHook(body)) {
+      markAgentActive();
+    }
+    if (!hookTargetsWorkspace(body, workspaceRoots()) && !shellHook(body)) {
       return;
     }
     collectReview(body);
@@ -187,24 +228,30 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
     if (!hookTargetsWorkspace(body, workspaceRoots())) {
       return continueWire();
     }
-    if (reviewActive || state.processing) {
+    const pauseAgent = vscode.workspace.getConfiguration("comprehensionGuard").get<boolean>("agentPause", true) !== false;
+    const waited = pauseAgent && checkBusy();
+    if (waited) {
+      if (reviewQueue.length > 0 && !reviewActive) {
+        scheduleReview();
+      }
+      await waitForCheckIdle();
+    } else if (reviewQueue.length > 0) {
+      scheduleReview();
+    }
+    const note = takeAgentNote();
+    if (waited && note) {
       return {
         allow: false,
         reason: "failed",
-        userMessage: "Comprehension Guard is checking the code the agent just wrote.",
-        agentMessage:
-          "Comprehension Guard is checking the code you already wrote. Wait until that check finishes, then continue.",
+        userMessage: "Comprehension Guard removed the last generated code because the check did not pass.",
+        agentMessage: note,
       };
-    }
-    if (reviewQueue.length > 0) {
-      scheduleReview();
     }
     return {
       allow: true,
       reason: "continue",
       userMessage: "",
-      agentMessage:
-        "Finish the whole change. Comprehension Guard checks it after you stop writing, not between files.",
+      agentMessage: note || "Finish the whole change. Comprehension Guard checks it after you stop writing, not between files.",
     };
   });
   context.subscriptions.push(transport);
@@ -213,7 +260,7 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
     flushTimer = undefined;
     const items = [...pending.values()];
     pending.clear();
-    if (!shouldQuizDiskBurst(items.length)) {
+    if (!shouldQuizDiskBurst(items.length, Date.now() < gitMetaUntil)) {
       for (const item of items) {
         if (!isAgentClaimed(item.fsPath)) {
           noteAccepted(item.fsPath, item.current);
@@ -286,6 +333,135 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
     reviewQueue.push(edit);
     scheduleReview();
   });
+
+  void seedWorkspaceBaselines();
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    if (folder.uri.scheme !== "file") {
+      continue;
+    }
+    const watcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(folder, "**/*"),
+    );
+    const onDisk = (uri: vscode.Uri): void => {
+      void noteDiskChange(uri.fsPath, pending, scheduleFlush, () => {
+        gitMetaUntil = Date.now() + 2000;
+      }, agentIsActive);
+    };
+    watcher.onDidChange(onDisk);
+    watcher.onDidCreate(onDisk);
+    context.subscriptions.push(watcher);
+  }
+  void refreshHookScripts(context, home);
+}
+
+function shellHook(body: unknown): boolean {
+  if (!body || typeof body !== "object") {
+    return false;
+  }
+  const record = body as { agentActive?: unknown; payload?: { tool_name?: unknown; toolName?: unknown }; tool_name?: unknown; toolName?: unknown };
+  if (record.agentActive === true) {
+    return true;
+  }
+  const payload = record.payload && typeof record.payload === "object" ? record.payload : record;
+  const name = typeof payload.tool_name === "string" ? payload.tool_name : typeof payload.toolName === "string" ? payload.toolName : "";
+  return isShellTool(name);
+}
+
+async function seedWorkspaceBaselines(): Promise<void> {
+  const files = await vscode.workspace.findFiles(
+    "**/*.{py,ts,tsx,js,jsx,java,go,rs,c,cpp,h,cs,rb,php}",
+    "**/{node_modules,.git,dist,out,.venv,__pycache__,.ruff_cache,results,logs,data,build}/**",
+    400,
+  );
+  for (const uri of files) {
+    if (acceptedText(uri.fsPath) !== undefined || !isWatchableSourcePath(uri.fsPath)) {
+      continue;
+    }
+    try {
+      const text = await fs.promises.readFile(uri.fsPath, "utf8");
+      if (!looksBinary(text) && text.length <= 400_000) {
+        noteAccepted(uri.fsPath, text);
+      }
+    } catch {
+      // Unreadable files get a baseline on the next accepted write.
+    }
+  }
+}
+
+async function noteDiskChange(
+  fsPath: string,
+  pending: Map<string, PendingDiskEdit>,
+  scheduleFlush: () => void,
+  markGit: () => void,
+  agentIsActive: () => boolean,
+): Promise<void> {
+  if (isGitMetaPath(fsPath)) {
+    markGit();
+    return;
+  }
+  if (!isEnabled() || state.processing || isAgentClaimed(fsPath) || hasOpenStream(fsPath)) {
+    return;
+  }
+  if (!isWatchableSourcePath(fsPath)) {
+    return;
+  }
+  const active = vscode.window.activeTextEditor;
+  if (active && normPath(active.document.uri.fsPath) === normPath(fsPath) && active.document.isDirty) {
+    return;
+  }
+  let current = "";
+  try {
+    current = await fs.promises.readFile(fsPath, "utf8");
+  } catch {
+    return;
+  }
+  if (looksBinary(current)) {
+    return;
+  }
+  if (!agentIsActive()) {
+    noteAccepted(fsPath, current);
+    return;
+  }
+  const previous = acceptedText(fsPath) ?? "";
+  if (equivalentText(previous, current)) {
+    return;
+  }
+  const snippet = previous ? diffAddedText(previous, current) : current;
+  if (snippet.length < getCharThreshold()) {
+    noteAccepted(fsPath, current);
+    return;
+  }
+  const key = normPath(fsPath);
+  const tracked = pending.get(key);
+  pending.set(key, {
+    fsPath,
+    previous: tracked?.previous ?? previous,
+    current,
+    snippet: diffAddedText(tracked?.previous ?? previous, current),
+  });
+  scheduleFlush();
+}
+
+async function refreshHookScripts(context: vscode.ExtensionContext, home: string): Promise<void> {
+  const dir = guardDirectory(home);
+  for (const name of ["notify.js", "pause.js"]) {
+    try {
+      const source = await fs.promises.readFile(path.join(context.extensionPath, "hook", name), "utf8");
+      await fs.promises.mkdir(dir, { recursive: true });
+      await fs.promises.writeFile(path.join(dir, name), source, { mode: 0o600 });
+    } catch {
+      // The install command reports a missing script.
+    }
+  }
+  try {
+    const settingsPath = path.join(home, ".claude", "settings.json");
+    const raw = await fs.promises.readFile(settingsPath, "utf8");
+    if (!raw.includes("|Bash|")) {
+      await installAgentHooks(context, home);
+    }
+  } catch {
+    // No Claude settings yet.
+  }
 }
 
 function workspaceRoots(): string[] {
@@ -504,6 +680,12 @@ async function runGeneralReview(
   const groupId = crypto.randomUUID();
   const asked = reviewTargets(chunks, { code: snippet, filePath: first.filePath });
   if (asked.length === 0) {
+    for (const edit of held) {
+      const kept = edit.restore?.next ?? edit.next;
+      if (kept !== undefined) {
+        noteAccepted(edit.filePath, kept);
+      }
+    }
     return;
   }
   const questions = asked.map((item, index) =>
@@ -516,35 +698,62 @@ async function runGeneralReview(
       readPreferences().preset,
     ),
   );
-  for (const edit of held) {
-    await revertEdit(edit);
-  }
-  for (let index = 0; index < asked.length; index += 1) {
-    const item = asked[index];
-    void vscode.window.setStatusBarMessage(
-      `Comprehension Guard: question ${index + 1} of ${asked.length}.`,
-      4000,
-    );
-    const passed = await runComprehensionGate(item.code, context, languageFromPath(item.filePath), {
-      source: "agent",
-      filePath: item.filePath,
-      prepared: questions[index],
-      shape: "general",
-      groupId,
-      topic: topicOf(chunks?.[index]),
-      progress: { index: index + 1, total: asked.length },
-    });
-    if (!passed) {
-      return;
+  const locks = new Map<string, ReturnType<typeof lockDocument>>();
+  let passedAll = false;
+  try {
+    for (const edit of held) {
+      try {
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(edit.filePath));
+        locks.set(normPath(edit.filePath), lockDocument(doc));
+      } catch {
+        // A missing file is still covered by the later revert.
+      }
     }
-  }
-  for (const edit of held) {
-    markEditorGate(edit.filePath, edit.snippet);
-    const inserted = await applyHeldEdit(edit);
-    if (!inserted) {
-      void vscode.window.showWarningMessage(
-        "Comprehension Guard: the check was passed, but the generated code could not be written into the file.",
+    for (let index = 0; index < asked.length; index += 1) {
+      const item = asked[index];
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(item.filePath));
+      const editor = await vscode.window.showTextDocument(doc, { preview: false, preserveFocus: false });
+      const range = changedRange(doc, held.find((edit) => normPath(edit.filePath) === normPath(item.filePath)));
+      editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+      void vscode.window.setStatusBarMessage(
+        `Comprehension Guard: question ${index + 1} of ${asked.length}.`,
+        4000,
       );
+      const passed = await runComprehensionGate(item.code, context, languageFromPath(item.filePath), {
+        source: "agent",
+        filePath: item.filePath,
+        prepared: questions[index],
+        editor,
+        range,
+        lock: locks.get(normPath(item.filePath)),
+        shape: "general",
+        groupId,
+        topic: topicOf(chunks?.[index]),
+        progress: { index: index + 1, total: asked.length },
+      });
+      if (!passed) {
+        rememberAgentNote(
+          "Comprehension Guard removed the code from the last check because the check was not passed. The file is back to the version from before that write. A later write will be checked again.",
+        );
+        return;
+      }
+    }
+    passedAll = true;
+    for (const edit of held) {
+      markEditorGate(edit.filePath, edit.snippet);
+      const kept = edit.restore?.next ?? edit.next;
+      if (kept !== undefined) {
+        noteAccepted(edit.filePath, kept);
+      }
+    }
+  } finally {
+    for (const lock of locks.values()) {
+      lock.release();
+    }
+    if (!passedAll) {
+      for (const edit of held) {
+        await revertEdit(edit);
+      }
     }
   }
 }
@@ -568,6 +777,7 @@ async function runChunkReview(
       readPreferences().preset,
     ),
   );
+  let passedAll = false;
   try {
     for (const edit of edits) {
       try {
@@ -600,16 +810,13 @@ async function runChunkReview(
         progress: { index: index + 1, total: targets.length },
       });
       if (!passed) {
-        for (const lock of locks.values()) {
-          lock.release();
-        }
-        locks.clear();
-        for (const edit of edits) {
-          await revertEdit(prepareHeldEdit(edit, await readText(edit.filePath), acceptedText(edit.filePath)));
-        }
+        rememberAgentNote(
+          "Comprehension Guard removed the code from the last check because the check was not passed. The file is back to the version from before that write. A later write will be checked again.",
+        );
         return;
       }
     }
+    passedAll = true;
     for (const edit of edits) {
       const kept = edit.restore?.next ?? edit.next;
       if (kept !== undefined) {
@@ -622,7 +829,46 @@ async function runChunkReview(
     for (const lock of locks.values()) {
       lock.release();
     }
+    locks.clear();
+    if (!passedAll) {
+      for (const edit of edits) {
+        await revertEdit(prepareHeldEdit(edit, await readText(edit.filePath), acceptedText(edit.filePath)));
+      }
+    }
   }
+}
+
+let agentNote = "";
+
+function rememberAgentNote(note: string): void {
+  agentNote = note;
+}
+
+function takeAgentNote(): string {
+  const note = agentNote;
+  agentNote = "";
+  return note;
+}
+
+function changedRange(document: vscode.TextDocument, edit: AgentEdit | undefined): vscode.Range {
+  const previous = edit?.restore?.previous;
+  const current = document.getText();
+  if (previous === undefined || previous === current) {
+    return lineRange(document, 1, document.lineCount);
+  }
+  const before = previous.split(/\r?\n/);
+  const after = current.split(/\r?\n/);
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) {
+    start += 1;
+  }
+  let endBefore = before.length - 1;
+  let endAfter = after.length - 1;
+  while (endBefore >= start && endAfter >= start && before[endBefore] === after[endAfter]) {
+    endBefore -= 1;
+    endAfter -= 1;
+  }
+  return lineRange(document, start + 1, Math.max(start + 1, endAfter + 1));
 }
 
 function lineRange(document: vscode.TextDocument, startLine: number, endLine: number): vscode.Range {

@@ -502,19 +502,32 @@ for (const [question, submit, expectedScore] of [
     const gate = runComprehensionGate(original, f.context as never, "javascript", { source: "agent", filePath: "/project/app.ts" });
     await waitUntil(() => panels.length === 1); panels[0].fromWebview({ type: "ready" });
     await waitUntil(() => panels[0].questions().length === 1); panels[0].fromWebview(submit);
-    await waitUntil(() => panels[0].feedback().length > 0);
-    panels[0].fromWebview({ type: "next_question" });
-    await waitUntil(() => panels[0].questions().length === 2);
-    // Flush before the next answer: the failed question must already be durable.
-    await f.sync();
-    const failed = f.backend.database.history(); assert.equal(failed.length, 1);
-    assert.equal(failed[0].outcome, "fail"); assert.equal(failed[0].score, expectedScore);
+    if (question.kind === "multiple-choice") {
+      await waitUntil(() => panels[0].questions().length === 2);
+      assert.deepEqual((panels[0].questions()[1] as { eliminated?: number[] }).eliminated, [0]);
+      assert.equal(panels[0].feedback().length, 0);
+    } else {
+      await waitUntil(() => panels[0].feedback().length > 0);
+      panels[0].fromWebview({ type: "next_question" });
+      await waitUntil(() => panels[0].questions().length === 2);
+      // Flush before the next answer: the failed question must already be durable.
+      await f.sync();
+      const failed = f.backend.database.history(); assert.equal(failed.length, 1);
+      assert.equal(failed[0].outcome, "fail"); assert.equal(failed[0].score, expectedScore);
+    }
     if (editor) assert.equal(editor.document.getText(), original);
     panels[0].fromWebview({ type: "submit", selectedIndex: 1 }); assert.equal(await gate, true);
-    await f.sync(); const history = f.backend.database.history(); assert.equal(history.length, 2);
-    assert.notEqual(history[0].eventId, history[1].eventId);
-    assert.equal(f.backend.database.growth(null).completedChecks, 2);
-    assert.equal(getStats(f.context as never).passRate, 0.5);
+    await f.sync(); const history = f.backend.database.history();
+    if (question.kind === "multiple-choice") {
+      assert.equal(history.length, 1);
+      assert.equal(history[0].outcome, "pass");
+      assert.equal(getStats(f.context as never).passRate, 1);
+    } else {
+      assert.equal(history.length, 2);
+      assert.notEqual(history[0].eventId, history[1].eventId);
+      assert.equal(f.backend.database.growth(null).completedChecks, 2);
+      assert.equal(getStats(f.context as never).passRate, 0.5);
+    }
   });
 }
 
@@ -573,11 +586,11 @@ test("unavailable grading followed by a successful retry keeps distinct, consist
 });
 
 test("failed follow-up generation leaves the wrong answer unrecorded", async t => {
-  const f = await captureFixture(t, MCQ_QUESTION as GeneratedQuestion);
+  const f = await captureFixture(t, FREE_TEXT_QUESTION as GeneratedQuestion);
   const gate = runComprehensionGate(original, f.context as never, "javascript", { source: "agent" });
   await waitUntil(() => panels.length === 1); panels[0].fromWebview({ type: "ready" });
   await waitUntil(() => panels[0].questions().length === 1);
-  panels[0].fromWebview({ type: "submit", selectedIndex: 0 });
+  panels[0].fromWebview({ type: "submit", answer: "It concatenates the items into a string." });
   await waitUntil(() => panels[0].feedback().length > 0);
   const route = globalThis.fetch;
   globalThis.fetch = async (input, init) => {

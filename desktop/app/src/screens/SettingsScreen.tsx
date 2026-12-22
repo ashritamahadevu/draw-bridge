@@ -16,6 +16,7 @@ const fields: { key: keyof SettingsEvent; label: string; kind: "boolean" | "numb
   { key: "nonCriticalPassFraction", label: "Non-critical pass fraction", kind: "number" },
   { key: "maxFollowups", label: "Max follow-ups", kind: "number" },
   { key: "checkPreset", label: "Check preset", kind: "choice", choices: ["quick", "standard", "deep"] },
+  { key: "agentPause", label: "Pause the agent during a check", kind: "boolean" },
   { key: "preferredLanguage", label: "Preferred language", kind: "text" },
   { key: "strictness", label: "Strictness", kind: "choice", choices: ["lenient", "standard", "strict"] },
   { key: "examDate", label: "Exam date", kind: "text" },
@@ -43,7 +44,10 @@ export default function SettingsScreen({ onBack, onSetup }: { onBack: () => void
         setCurrent(result.data.settings);
         if (result.data.settings) {
           const next: Record<string, string> = {};
-          for (const field of fields) next[field.key] = String(result.data.settings[field.key] ?? "");
+          for (const field of fields) {
+            const value = result.data.settings[field.key];
+            next[field.key] = value === undefined && field.key === "agentPause" ? "true" : String(value ?? "");
+          }
           setDraft(next);
         }
       } catch (e) {
