@@ -20,6 +20,7 @@ Live at **https://drawbrdge.com**
 | `assets/` | Sprites, portraits, the bridge scene, the demo recording, Inter, and the social preview image. |
 | `assets/styles.css` | Layout, type, and motion. |
 | `assets/interactions.js` | Scroll story, motion toggle, demo dialog, team filters, and waitlist submit. |
+| `assets/intro.js`, `assets/intro.css` | The homepage intro, once per visit. Add `?intro` to replay it. Beat times and the bridge's position in the artwork are at the top of the script. |
 | `api/waitlist.js` | Vercel serverless function for the waitlist. `POST` saves a signup, `GET` returns the count. |
 | `api/misgrade.js` | Vercel serverless function for misgrade reports. `POST` saves a disputed grade from the extension. |
 

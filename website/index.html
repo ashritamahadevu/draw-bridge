@@ -14,6 +14,23 @@
     <link rel="icon" href="assets/peek.webp" type="image/webp">
     <link rel="preload" href="assets/Inter.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="assets/styles.css">
+    <!-- Held at the Gate: intro. Once per visit; never with reduced motion, paused motion, or a link to a section. ?intro replays it. -->
+    <script>
+      (() => {
+        const again = /[?&]intro\b/.test(location.search) || location.hostname === 'localhost'
+        try {
+          if (matchMedia('(prefers-reduced-motion: reduce)').matches || location.hash) return
+          if (localStorage.getItem('drawbridge-motion') === 'paused') return
+          if (sessionStorage.getItem('drawbridge-intro') && !again) return
+          sessionStorage.setItem('drawbridge-intro', '1')
+        } catch { return }
+        const root = document.documentElement
+        root.classList.add('crossing')
+        setTimeout(() => window.crossing || root.classList.remove('crossing'), 4000)
+      })()
+    </script>
+    <link rel="stylesheet" href="assets/intro.css">
+    <script src="assets/intro.js" defer></script>
     <script src="assets/interactions.js" defer>
     </script>
   </head>
