@@ -1,0 +1,11 @@
+/* Held at the Gate: hides what the intro brings in. Only applies while <html> has .crossing (set in the head, before first paint). */
+html.crossing .stage,html.crossing .sky,html.crossing .topbar,html.crossing .hero h1,html.crossing .hero-content>p,html.crossing .hero-content>form,html.crossing .speech,html.crossing .motion{opacity:0}
+html.crossing .opening{cursor:pointer}
+html.crossing .opening a,html.crossing .opening button,html.crossing .opening input{pointer-events:none}
+html.crossing .stage{will-change:transform}
+html.crossing .sky{will-change:transform;transform-origin:50% 100%}
+html.crossing .guide-actor{animation:none}
+.crossing-lamp{position:absolute;width:24%;aspect-ratio:1;transform:translate(-50%,50%);background:radial-gradient(closest-side,#ffd682e6,#ffd68280 18%,#ffd6823d 38%,#ffd68214 62%,#ffd68205 82%,#ffd68200);mix-blend-mode:screen;opacity:0;pointer-events:none}
+.crossing-word{display:inline-block}
+.crossing-door{position:absolute;left:0;width:100%;image-rendering:pixelated;pointer-events:none}
+.crossing-dark{position:absolute;inset:0;z-index:1;pointer-events:none;background:radial-gradient(ellipse 80% 95% at 50% 70%,#09090900 35%,#090909a6)}
