@@ -7,7 +7,8 @@
  * Claude Code, Codex, and Cursor run this after an agent edits a file.
  * It reads the hook JSON on stdin and posts it to the editor extension.
  * If the editor is not running, the event is left in an inbox folder.
- * PreToolUse copies the file aside first so a failed quiz can restore it.
+ * PreToolUse copies the file aside first so a failed quiz can restore it, or
+ * marks it as new when there is nothing to copy.
  *
  * The script always exits 0 and prints nothing, so the agent is not blocked
  * and hook parsers do not treat the output as a decision.
@@ -95,7 +96,16 @@ function shellWriteTargets(command) {
   return [...found];
 }
 
+/** Antigravity nests the tool name and its arguments in `toolCall`. */
+function toolCall(payload) {
+  return asObject(payload.toolCall) || {};
+}
+
 function toolName(payload) {
+  const call = toolCall(payload);
+  if (typeof call.name === "string" && call.name.trim()) {
+    return call.name.trim();
+  }
   if (typeof payload.tool_name === "string" && payload.tool_name.trim()) {
     return payload.tool_name.trim();
   }
@@ -106,7 +116,7 @@ function toolName(payload) {
 }
 
 function isShellTool(name) {
-  return /^(bash|shell|powershell|pwsh|exec|run_shell_command|terminal)$/i.test(name);
+  return /^(bash|shell|powershell|pwsh|exec|run_shell_command|run_command|terminal)$/i.test(name);
 }
 
 function collectPaths(payload) {
@@ -116,6 +126,16 @@ function collectPaths(payload) {
   pushPath(paths, payload.filePath, cwd);
   pushPath(paths, payload.notebook_path, cwd);
   pushPath(paths, payload.path, cwd);
+  const args = asObject(toolCall(payload).args);
+  if (args) {
+    pushPath(paths, args.Path, cwd);
+    pushPath(paths, args.TargetFile, cwd);
+    if (typeof args.CommandLine === "string") {
+      for (const target of shellWriteTargets(args.CommandLine)) {
+        pushPath(paths, target, cwd);
+      }
+    }
+  }
   const input = asObject(payload.tool_input) || asObject(payload.toolInput);
   if (input) {
     pushPath(paths, input.file_path, cwd);
@@ -155,10 +175,15 @@ function snapshotId(absPath) {
   return crypto.createHash("sha1").update(path.resolve(absPath)).digest("hex");
 }
 
-function saveSnapshots(filePaths) {
+/** `callId` is set for edit tools. A new file is only marked as new for that one call. */
+function saveSnapshots(filePaths, callId) {
   const snapDir = path.join(guardDir(), "snapshots");
   fs.mkdirSync(snapDir, { recursive: true });
   for (const absPath of filePaths) {
+    const base = path.join(snapDir, snapshotId(absPath));
+    // Drop what an earlier edit left here, so it cannot pass for this one's "before" copy.
+    fs.rmSync(base + ".txt", { force: true });
+    fs.rmSync(base + ".new", { force: true });
     try {
       const stat = fs.statSync(absPath);
       if (!stat.isFile() || stat.size > MAX_SNAPSHOT_BYTES) {
@@ -168,11 +193,46 @@ function saveSnapshots(filePaths) {
       if (bytes.includes(0)) {
         continue;
       }
-      fs.writeFileSync(path.join(snapDir, snapshotId(absPath) + ".txt"), bytes);
-    } catch {
-      // A new file has nothing to snapshot.
+      fs.writeFileSync(base + ".txt", bytes);
+    } catch (err) {
+      if (callId && err && err.code === "ENOENT") {
+        fs.writeFileSync(base + ".new", callId);
+      }
     }
   }
+}
+
+/** Files that did not exist just before this same tool call. */
+function takeCreated(filePaths, callId) {
+  return filePaths.filter((absPath) => {
+    const mark = path.join(guardDir(), "snapshots", snapshotId(absPath) + ".new");
+    try {
+      const markedBy = fs.readFileSync(mark, "utf8");
+      fs.unlinkSync(mark);
+      return callId !== "" && markedBy === callId;
+    } catch {
+      return false;
+    }
+  });
+}
+
+function toolCallId(payload) {
+  return String(payload.tool_use_id || payload.toolUseId || toolCall(payload).id || "");
+}
+
+/** What the editor needs to follow a terminal command. The command and its output stay out. */
+function shellPayload(payload) {
+  const input = asObject(payload.tool_input) || asObject(payload.toolInput) || {};
+  const args = asObject(toolCall(payload).args) || {};
+  return {
+    hook_event_name: eventName(payload),
+    tool_name: toolName(payload),
+    cwd: payload.cwd || "",
+    tool_use_id: toolCallId(payload),
+    session_id: payload.session_id || payload.conversation_id || payload.conversationId || "",
+    workspace_roots: payload.workspace_roots || payload.workspacePaths || [],
+    tool_input: { run_in_background: input.run_in_background === true || args.IsDaemon === true },
+  };
 }
 
 function loadSnapshots(filePaths) {
@@ -288,17 +348,18 @@ async function main() {
     return;
   }
   const filePaths = collectPaths(payload);
-  const event = eventName(payload);
-  if (process.argv.includes("--snapshot") || event === "PreToolUse" || event === "BeforeTool") {
-    saveSnapshots(filePaths);
-    if (!isShellTool(toolName(payload))) {
+  const event = eventName(payload).toLowerCase();
+  const shell = isShellTool(toolName(payload));
+  if (process.argv.includes("--snapshot") || event === "pretooluse" || event === "beforetool") {
+    saveSnapshots(filePaths, shell ? "" : toolCallId(payload));
+    if (!shell) {
       return;
     }
     const active = JSON.stringify({
       receivedAt: Date.now(),
       agentActive: true,
       snapshots: {},
-      payload: { hook_event_name: event, tool_name: toolName(payload), cwd: payload.cwd || "" },
+      payload: shellPayload(payload),
     });
     const delivered = await postJson(active);
     if (!delivered) {
@@ -306,10 +367,22 @@ async function main() {
     }
     return;
   }
+  if (shell) {
+    const ended = JSON.stringify({ receivedAt: Date.now(), snapshots: {}, payload: shellPayload(payload) });
+    if (!(await postJson(ended))) {
+      writeInbox(ended);
+    }
+    return;
+  }
+  if (event === "posttoolusefailure") {
+    return;
+  }
   const snapshots = loadSnapshots(filePaths);
+  const created = takeCreated(filePaths, toolCallId(payload));
   let envelope = {
     receivedAt: Date.now(),
     snapshots,
+    created,
     payload: shrinkPayload(payload),
   };
   let body = JSON.stringify(envelope);
@@ -317,6 +390,7 @@ async function main() {
     envelope = {
       receivedAt: envelope.receivedAt,
       snapshots: {},
+      created,
       snapshotDir: path.join(guardDir(), "snapshots"),
       payload: envelope.payload,
     };

@@ -275,7 +275,7 @@ export const MCQ_QUESTION = {
   question: "What does total([1,2,3]) return?",
   referenceAnswer: "6",
   criteria: [],
-  options: ["5", "6", "123"],
+  options: ["5", "6", "123", "0"],
   correctIndex: 1,
   conceptTags: ["control-flow"],
   flagged: false,

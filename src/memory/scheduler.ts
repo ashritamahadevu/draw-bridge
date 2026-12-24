@@ -17,7 +17,7 @@ export function newCard(concept: string, now: number, topic?: string): RecallCar
   };
 }
 
-/** SM-2. A score of 0.8 or more counts as a successful review. */
+/** SM-2. A score below 0.4 is a miss and starts the card over. */
 export function reviewCard(card: RecallCard, score: number, now: number): RecallCard {
   const quality = scoreToQuality(score);
   let ease = card.ease;
@@ -44,6 +44,7 @@ export function reviewCard(card: RecallCard, score: number, now: number): Recall
   return {
     concept: card.concept,
     topic: card.topic,
+    ...(card.target ? { target: card.target } : {}),
     ease,
     intervalDays: interval,
     repetitions,
@@ -51,6 +52,42 @@ export function reviewCard(card: RecallCard, score: number, now: number): Recall
     stability,
     difficulty: Math.round((10 - Math.min(ease, 4)) * 10) / 10,
     lastReview: now,
+  };
+}
+
+/**
+ * How a check or review went. The score alone cannot say: an average hides a missed question,
+ * and a nearly right answer can score higher than a pass.
+ * "slipped" means every miss was put right on a retry. "forgot" means at least one was not.
+ */
+export type RecallOutcome = "remembered" | "slipped" | "forgot";
+
+/**
+ * The only way a card moves after a check or a review.
+ * A pass before the card is due is not evidence of remembering, so it changes nothing.
+ * Without this, three checks on one function in an afternoon push it out by weeks.
+ * A miss never makes the gap longer or moves the due date back, whatever the score.
+ */
+export function advanceCard(card: RecallCard, outcome: RecallOutcome, score: number, now: number): RecallCard {
+  const early = card.lastReview > 0 && now < card.dueAt;
+  if (outcome === "remembered") {
+    return early && scoreToQuality(score) >= 3 ? card : reviewCard(card, score, now);
+  }
+  const next = outcome === "forgot" ? reviewCard(card, 0, now) : slipCard(card, score, now);
+  return early ? { ...next, dueAt: Math.min(next.dueAt, card.dueAt) } : next;
+}
+
+/** Shortens the gap to match the score: half right on a retry means half the wait. */
+function slipCard(card: RecallCard, score: number, now: number): RecallCard {
+  const interval = Math.max(1, Math.floor(card.intervalDays * Math.min(1, Math.max(0, score))));
+  return {
+    // Quality 3 lowers the ease as SM-2 does for a hard recall.
+    ...reviewCard(card, 0.5, now),
+    intervalDays: interval,
+    // Below three, so the next review does not drop a question for a clean streak.
+    repetitions: Math.min(card.repetitions, 2),
+    dueAt: now + interval * DAY_MS,
+    stability: interval,
   };
 }
 
@@ -71,7 +108,7 @@ export function scoreToQuality(score: number): number {
 }
 
 /** Chance the student still recalls the concept. Computed, not stored. */
-export function retrievability(card: RecallCard, now: number): number {
+export function retrievability(card: Pick<RecallCard, "lastReview" | "stability">, now: number): number {
   if (card.lastReview <= 0) {
     return 0;
   }

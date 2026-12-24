@@ -10,7 +10,7 @@ Quiet days do not change anything. A stat moves when they code and a quiz or a f
 |---|---|---|
 | Streak | Consecutive coding sessions where they stayed for the check | A day with no coding. It breaks only when a quiz fires and they bypass, close it, or choose "I don't know." |
 | IQ | Average concept mastery from the knowledge-tracing model | A weekly pass rate. One easy pass cannot fill the bar, and one miss cannot empty it. |
-| Recall | Follow-up checks with the code hidden | A week with no follow-up due |
+| Recall | Follow-up checks on functions they kept, days or weeks later | A week with no follow-up due |
 | Range | How many concepts are above the mastery line (0.75) | A quiz that does not push a concept across that line |
 | Grit | Share of recent quizzes they actually answered | A quiet week |
 

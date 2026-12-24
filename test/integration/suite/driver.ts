@@ -1,7 +1,8 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
-import { claudeWritePayloads, runNotify } from "../hookSim";
+import { planHookInstall } from "../../../src/agentProtocol";
+import { claudeWritePayloads, runHook, runNotify } from "../hookSim";
 
 /**
  * Helpers that run inside the extension host next to the extension under test.
@@ -123,7 +124,7 @@ export type PanelRec = {
   index: number;
   panel: vscode.WebviewPanel;
   listeners: ((message: unknown) => void)[];
-  posted: { type?: string; message?: string }[];
+  posted: { type?: string; message?: string; passed?: boolean; allowRetry?: boolean }[];
   html: string;
   disposed: boolean;
 };
@@ -138,6 +139,9 @@ export function installWebviewSpy(): void {
   const original = (vscode.window.createWebviewPanel as (...a: unknown[]) => vscode.WebviewPanel).bind(vscode.window);
   win.createWebviewPanel = (...args: unknown[]): vscode.WebviewPanel => {
     const panel = original(...args);
+    if (args[0] === "comprehensionGuard.preset") {
+      return answerPreset(panel);
+    }
     if (args[0] !== "comprehensionGuard.quiz") {
       return panel;
     }
@@ -155,8 +159,11 @@ export function installWebviewSpy(): void {
           };
         }
         if (prop === "postMessage") {
-          return (message: { type?: string; message?: string }) => {
+          return (message: { type?: string; message?: string; passed?: boolean; allowRetry?: boolean }) => {
             rec.posted.push(message);
+            if (message && (message.passed === true || message.allowRetry === false)) {
+              setTimeout(() => send(rec, { type: "next_question" }), 20);
+            }
             return target.postMessage(message);
           };
         }
@@ -188,6 +195,34 @@ export function installWebviewSpy(): void {
   win.__cgSpy = true;
 }
 
+/** Picks "Quick" on the check-depth panel that comes before an agent quiz. */
+function answerPreset(panel: vscode.WebviewPanel): vscode.WebviewPanel {
+  const webview = new Proxy(panel.webview, {
+    get(target, prop) {
+      if (prop === "onDidReceiveMessage") {
+        return (listener: (m: unknown) => void) => {
+          setTimeout(() => listener({ type: "preset", preset: "quick" }), 100);
+          return { dispose: () => undefined };
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+    set(target, prop, value) {
+      return Reflect.set(target, prop, value, target);
+    },
+  });
+  return new Proxy(panel, {
+    get(target, prop) {
+      if (prop === "webview") {
+        return webview;
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 export function openPanels(): PanelRec[] {
   return panels.filter((p) => !p.disposed);
 }
@@ -209,13 +244,17 @@ export function submit(rec: PanelRec, answer: string): void {
 
 /** Closes the quiz tab the way a user clicking the tab's X would. */
 export async function closeQuizTab(rec: PanelRec): Promise<void> {
-  const tab = quizTabs()[0];
-  if (tab) {
-    await vscode.window.tabGroups.close(tab);
-  } else {
-    rec.panel.dispose();
+  // VS Code can report success yet keep a tab whose page is still loading, so ask again.
+  for (let attempt = 0; attempt < 5 && !rec.disposed; attempt += 1) {
+    const tab = quizTabs()[0];
+    if (tab) {
+      await vscode.window.tabGroups.close(tab);
+    } else {
+      rec.panel.dispose();
+    }
+    await maybeWait(() => rec.disposed, 1000);
   }
-  await waitFor(() => rec.disposed, 5000, "quiz panel disposed");
+  await waitFor(() => rec.disposed, 1000, "quiz panel disposed");
 }
 
 export function quizTabs(): vscode.Tab[] {
@@ -295,6 +334,8 @@ export const llm = {
   holdGenerate: false,
   holdJudge: false,
   judgeVerdict: "pass" as "pass" | "fail",
+  /** Replaces QUESTION_JSON when set. */
+  question: undefined as ((prompt: string) => string) | undefined,
   held: [] as HeldCall[],
 };
 
@@ -340,7 +381,7 @@ export function installFetchMock(): void {
         status: 200,
         headers: { "content-type": "application/json" },
       });
-    const immediate = kind === "generate" ? QUESTION_JSON : judgeJson(llm.judgeVerdict);
+    const immediate = kind === "generate" ? llm.question?.(prompt) ?? QUESTION_JSON : judgeJson(llm.judgeVerdict);
     const hold = kind === "generate" ? llm.holdGenerate : llm.holdJudge;
     if (!hold) {
       return respond(immediate);
@@ -490,6 +531,93 @@ export async function agentWrite(rel: string, content: string): Promise<void> {
   await runNotify(env.repo, env.guardHome, payloads.pre);
   fs.writeFileSync(file, content);
   await runNotify(env.repo, env.guardHome, payloads.post);
+}
+
+/** The hook entries our installer writes for one agent, keyed by its config file. */
+function installedHooks(configFile: string): Record<string, unknown> {
+  const missing = { kind: "missing" as const };
+  const plan = planHookInstall({
+    homeDir: env.root,
+    nodePath: "node",
+    scriptSource: "",
+    pauseSource: "",
+    claude: missing,
+    codex: missing,
+    cursor: missing,
+  });
+  const write = plan.writes.find((item) => item.path === path.join(env.root, ...configFile.split("/")));
+  const config = JSON.parse(write?.contents ?? "{}") as Record<string, unknown>;
+  return (config.hooks ?? config["comprehension-guard"] ?? {}) as Record<string, unknown>;
+}
+
+/** Runs a hook script only if the installed config would run it for this event and tool. */
+async function fireHook(
+  hooks: Record<string, unknown>,
+  event: string,
+  tool: string,
+  name: "notify.js" | "pause.js",
+  payload: unknown,
+  args: string[] = [],
+): Promise<void> {
+  const entries = (hooks[event] ?? []) as { matcher?: string }[];
+  const wired = entries.some(
+    (entry) => JSON.stringify(entry).includes(name) && new RegExp(`^(?:${entry.matcher || ".*"})$`).test(tool),
+  );
+  if (wired) {
+    await runHook(env.repo, env.guardHome, name, payload, args);
+  }
+}
+
+type ShellAgent = "claude" | "cursor" | "antigravity";
+
+/**
+ * Runs `work` the way an agent's terminal tool would, with the same hook
+ * scripts, flags and payload shape each agent uses before and after it.
+ */
+export async function agentShell(agent: ShellAgent, work: () => void | Promise<void>): Promise<void> {
+  const run = (name: "notify.js" | "pause.js", payload: unknown, args: string[] = []): Promise<number> =>
+    runHook(env.repo, env.guardHome, name, payload, args);
+  if (agent === "claude") {
+    const base = { session_id: "s1", tool_use_id: "t1", cwd: env.workspace, tool_name: "Bash", tool_input: { command: "node gen.js" } };
+    await run("notify.js", { ...base, hook_event_name: "PreToolUse" });
+    await work();
+    await run("notify.js", { ...base, hook_event_name: "PostToolUse", tool_response: { stdout: "" } });
+    return;
+  }
+  if (agent === "cursor") {
+    const base = {
+      conversation_id: "c1",
+      tool_use_id: "t1",
+      workspace_roots: [env.workspace],
+      cwd: env.workspace,
+      tool_name: "Shell",
+      tool_input: { command: "node gen.js" },
+    };
+    const hooks = installedHooks(".cursor/hooks.json");
+    await fireHook(hooks, "preToolUse", "Shell", "pause.js", { ...base, hook_event_name: "preToolUse" });
+    await work();
+    await fireHook(hooks, "postToolUse", "Shell", "notify.js", { ...base, hook_event_name: "postToolUse", tool_output: "{}" });
+    return;
+  }
+  await antigravityTool("run_command", { CommandLine: "node gen.js", WaitMsBeforeAsync: 5000 }, work);
+}
+
+/** One Antigravity tool call. Its payload is camelCase and nests the arguments in `toolCall.args`. */
+export async function antigravityTool(
+  name: string,
+  args: Record<string, unknown>,
+  work: () => void | Promise<void>,
+): Promise<void> {
+  const base = {
+    conversationId: "a1",
+    workspacePaths: [env.workspace],
+    cwd: env.workspace,
+    toolCall: { id: "t1", name, args },
+  };
+  const hooks = installedHooks(".gemini/config/hooks.json");
+  await fireHook(hooks, "PreToolUse", name, "notify.js", { ...base, hookEventName: "PreToolUse" }, ["--snapshot"]);
+  await work();
+  await fireHook(hooks, "PostToolUse", name, "notify.js", { ...base, hookEventName: "PostToolUse", result: "", error: "" });
 }
 
 export function inboxFiles(): string[] {

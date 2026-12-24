@@ -12,10 +12,13 @@ export type FileUnderstanding = {
   score: number;
 };
 
-export function fileUnderstanding(
-  files: FileKnowledge[],
+type MemoryStrength = Pick<RecallCard, "lastReview" | "stability">;
+
+/** `cardsOf` returns the cards for functions in that file. Another file on the same concept does not count. */
+export function fileUnderstanding<File extends FileKnowledge>(
+  files: File[],
   mastery: ConceptMastery[],
-  cards: RecallCard[],
+  cardsOf: (file: File) => readonly MemoryStrength[],
   now: number,
 ): FileUnderstanding[] {
   const byConcept = new Map(mastery.map((row) => [row.concept, row]));
@@ -31,14 +34,8 @@ export function fileUnderstanding(
         score: 0,
       };
     }
-    const scores = file.concepts.map((concept) => {
-      const known = byConcept.get(concept)?.mastery ?? 0;
-      const related = cards.filter((card) => card.concept === concept && card.topic);
-      const recall = related.length === 0
-        ? 1
-        : Math.min(...related.map((card) => retrievability(card, now)));
-      return known * recall;
-    });
+    const recall = Math.min(1, ...cardsOf(file).map((card) => retrievability(card, now)));
+    const scores = file.concepts.map((concept) => (byConcept.get(concept)?.mastery ?? 0) * recall);
     const score = scores.length === 0 ? (file.passed ? 0.5 : 0) : scores.reduce((sum, value) => sum + value, 0) / scores.length;
     const status: UnderstandStatus = score >= 0.75 ? "understood" : score >= 0.35 ? "in-progress" : "not-yet";
     return {

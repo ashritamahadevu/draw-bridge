@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, session, shell, type IpcMainInvokeEvent } from "electron";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import { autoUpdater } from "electron-updater";
@@ -7,7 +7,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DashboardClient } from "./client.js";
 import type { UpdateStatus } from "./contract.js";
-import { parseRecallTopic, recallUri } from "../../../src/dashboard/recallLink.js";
+import { parseEditorScheme, parseRecallCardId, recallUri } from "../../../src/dashboard/recallLink.js";
 
 const rendererPath = path.join(__dirname, "renderer", "index.html");
 const rendererURL = pathToFileURL(rendererPath).href;
@@ -202,8 +202,8 @@ if (!app.requestSingleInstanceLock()) {
       trusted(event) ? client.readDue() : { ok: false, error: "Untrusted dashboard request." });
     ipcMain.handle("dashboard:growth", (event, days: unknown) =>
       trusted(event) && (days === "7" || days === "30" || days === "all") ? client.readGrowth(days) : { ok: false, error: "Untrusted dashboard request." });
-    ipcMain.handle("dashboard:map", event =>
-      trusted(event) ? client.readMap() : { ok: false, error: "Untrusted dashboard request." });
+    ipcMain.handle("dashboard:map", (event, projectId: unknown) =>
+      trusted(event) && (projectId === undefined || typeof projectId === "string") ? client.readMap(projectId) : { ok: false, error: "Untrusted dashboard request." });
     ipcMain.handle("dashboard:interview-prep", (event, projectId: unknown) =>
       trusted(event) && typeof projectId === "string" ? client.readInterviewPrep(projectId) : { ok: false, error: "Untrusted dashboard request." });
     ipcMain.handle("dashboard:interviews", event =>
@@ -263,13 +263,12 @@ if (!app.requestSingleInstanceLock()) {
         trusted(event) ? client.readScenario() : { ok: false, error: "Untrusted dashboard request." });
     }
     ipcMain.handle("app:update-status", event => trusted(event) ? latestUpdate : null);
-    ipcMain.handle("app:open-recall", (event, topic: unknown) => {
+    ipcMain.handle("app:open-recall", (event, cardId: unknown, editor: unknown) => {
       if (!trusted(event)) return { ok: false, error: "Untrusted dashboard request." };
-      const safe = parseRecallTopic(topic);
-      if (!safe) return { ok: false, error: "That topic cannot be opened." };
-      const lookup = process.platform === "win32" ? "where.exe" : "which";
-      const cursor = spawnSync(lookup, ["cursor"], { encoding: "utf8" }).status === 0;
-      return shell.openExternal(recallUri(safe, cursor ? "cursor" : "vscode"))
+      const safe = parseRecallCardId(cardId);
+      if (!safe) return { ok: false, error: "That review cannot be opened." };
+      // Each editor keeps its own cards, so open the one that saved this card.
+      return shell.openExternal(recallUri(safe, parseEditorScheme(editor) ?? "vscode"))
         .then(() => ({ ok: true, data: null }))
         .catch(() => ({ ok: false, error: "The editor did not open." }));
     });

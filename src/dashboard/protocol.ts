@@ -63,6 +63,14 @@ export type RecallEvent = Envelope & {
   type: "recall.updated";
   concept: string;
   topic?: string;
+  /** Identifies one function in one project. Absent on events from before cards were tied to a function. */
+  cardId?: string;
+  filePath?: string;
+  project?: ProjectRef;
+  /** URI scheme of the editor that holds the card, such as "vscode" or "cursor". */
+  editor?: string;
+  /** The function is gone, so the card is kept but not offered. */
+  retired?: boolean;
   ease: number;
   intervalDays: number;
   repetitions: number;
@@ -71,6 +79,8 @@ export type RecallEvent = Envelope & {
   difficulty: number;
   lastReview: number;
 };
+
+export type ProjectRef = { id: string; name: string };
 
 export type FileEvent = Envelope & {
   type: "file.updated";
@@ -83,12 +93,14 @@ export type FileEvent = Envelope & {
   complexity: number | null;
   centrality: number | null;
   updatedAt: number;
+  project?: ProjectRef;
 };
 
 export type FileEdgesEvent = Envelope & {
   type: "file.edges";
   fromPath: string;
   edges: { toPath: string; kind: "call" | "import" }[];
+  project?: ProjectRef;
 };
 
 export type ProfileEvent = Envelope & {
@@ -248,6 +260,11 @@ export function isRecallEvent(v: unknown): v is RecallEvent {
   if (!object(v) || v.type !== "recall.updated" || !envelope(v)) return false;
   return str(v.concept, 200) && v.concept.length > 0
     && (v.topic === undefined || str(v.topic, 200))
+    && (v.cardId === undefined || (typeof v.cardId === "string" && /^[a-f0-9]{32}$/.test(v.cardId)))
+    && (v.filePath === undefined || (str(v.filePath, 2000) && isRelativePath(v.filePath)))
+    && (v.project === undefined || isProjectRef(v.project))
+    && (v.editor === undefined || (str(v.editor, 40) && /^[a-z][a-z0-9+.-]*$/.test(v.editor)))
+    && (v.retired === undefined || typeof v.retired === "boolean")
     && finite(v.ease) && v.ease > 0
     && Number.isSafeInteger(v.intervalDays) && (v.intervalDays as number) >= 0
     && Number.isSafeInteger(v.repetitions) && (v.repetitions as number) >= 0
@@ -255,6 +272,10 @@ export function isRecallEvent(v: unknown): v is RecallEvent {
     && finite(v.stability) && v.stability > 0
     && finite(v.difficulty)
     && stamp(v.lastReview);
+}
+
+function isProjectRef(v: unknown): v is ProjectRef {
+  return object(v) && str(v.id, 128) && v.id.length > 0 && str(v.name, 500);
 }
 
 export function isFileEvent(v: unknown): v is FileEvent {
@@ -267,12 +288,14 @@ export function isFileEvent(v: unknown): v is FileEvent {
     && typeof v.core === "boolean"
     && (v.complexity === null || finite(v.complexity))
     && (v.centrality === null || unit(v.centrality))
-    && stamp(v.updatedAt);
+    && stamp(v.updatedAt)
+    && (v.project === undefined || isProjectRef(v.project));
 }
 
 export function isFileEdgesEvent(v: unknown): v is FileEdgesEvent {
   if (!object(v) || v.type !== "file.edges" || !envelope(v)) return false;
   if (!str(v.fromPath, 2000) || !isRelativePath(v.fromPath)) return false;
+  if (v.project !== undefined && !isProjectRef(v.project)) return false;
   return Array.isArray(v.edges) && v.edges.length <= 200 && v.edges.every((edge) =>
     object(edge) && str(edge.toPath, 2000) && isRelativePath(edge.toPath) && (edge.kind === "call" || edge.kind === "import"),
   );

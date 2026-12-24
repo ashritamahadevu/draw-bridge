@@ -26,6 +26,7 @@ export const QUIZ_SNIPPET_MAX = 24_000;
 
 const CLAUDE_MATCHER = "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell";
 const CLAUDE_PAUSE_MATCHER = CLAUDE_MATCHER;
+const CLAUDE_SHELL_MATCHER = "Bash|PowerShell";
 const CODEX_MATCHER = "apply_patch|Edit|Write|Bash|shell";
 const CODEX_PAUSE_MATCHER = CODEX_MATCHER;
 /** Gemini CLI matchers are regular expressions. */
@@ -49,6 +50,7 @@ const EDIT_TOOLS = new Set([
   "write_to_file",
   "replace_file_content",
   "multi_replace_file_content",
+  "edit_file",
 ]);
 
 export type AgentHunk = {
@@ -188,7 +190,7 @@ export function isGitMetaPath(fsPath: string): boolean {
   return /(?:^|\/)\.git\/(?:HEAD|index|ORIG_HEAD|FETCH_HEAD)$/.test(normed);
 }
 
-const SHELL_TOOL = /^(?:bash|shell|powershell|pwsh|exec|run_shell_command|terminal)$/i;
+const SHELL_TOOL = /^(?:bash|shell|powershell|pwsh|exec|run_shell_command|run_command|terminal)$/i;
 
 export function isShellTool(name: string): boolean {
   return SHELL_TOOL.test(name.trim());
@@ -320,6 +322,14 @@ function isGuardScript(command: unknown, scriptName: string): boolean {
   return normalized.includes(".comprehension-guard/") && normalized.includes(scriptName);
 }
 
+function mentionsNotifier(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(mentionsNotifier);
+  }
+  const record = asRecord(value);
+  return !!record && (isNotifyCommand(record.command) || Object.values(record).some(mentionsNotifier));
+}
+
 function isNotifyCommand(command: unknown): boolean {
   return isGuardScript(command, "notify.js");
 }
@@ -391,7 +401,8 @@ export function withBaseline(edit: AgentEdit, previous: string | undefined): Age
     return edit;
   }
   if (equivalentText(previous, edit.next)) {
-    return { ...edit, snippet: "", created: false };
+    // For a created file, this is the new text the watcher just saw, not an earlier version.
+    return edit.created ? edit : { ...edit, snippet: "", created: false };
   }
   const added = diffAddedText(previous, edit.next);
   if (added.length === 0) {
@@ -410,7 +421,8 @@ export function withBaseline(edit: AgentEdit, previous: string | undefined): Age
   };
 }
 
-function flattenToolCall(payload: Record<string, unknown>): Record<string, unknown> {
+/** Rewrites an Antigravity payload into the shape the other agents use. */
+export function flattenToolCall(payload: Record<string, unknown>): Record<string, unknown> {
   const call = asRecord(payload.toolCall);
   if (!call) {
     return payload;
@@ -429,6 +441,17 @@ function flattenToolCall(payload: Record<string, unknown>): Record<string, unkno
     toolInput.old_string = args.TargetContent;
     toolInput.new_string = args.ReplacementContent;
     toolInput.allow_multiple = args.AllowMultiple === true;
+  } else if (name === "write_file") {
+    toolName = "Write";
+    toolInput.file_path = args.Path;
+    toolInput.content = args.Content;
+    // An append sends only the added text. The full text is read from the file instead.
+    toolInput.contentOmitted = args.Append === true;
+  } else if (name === "edit_file") {
+    toolName = "Edit";
+    toolInput.file_path = args.Path;
+    toolInput.old_string = args.Target;
+    toolInput.new_string = args.Replacement;
   } else if (name === "multi_replace_file_content" && Array.isArray(args.ReplacementChunks)) {
     toolName = "MultiEdit";
     toolInput.file_path = args.TargetFile;
@@ -458,7 +481,8 @@ export function editsFromHookEnvelope(
   const payload = flattenToolCall(asRecord(record.payload) ?? record);
   const eventName =
     stringField(payload, "hook_event_name") || stringField(payload, "hookEventName") || stringField(payload, "event");
-  if (eventName === "PreToolUse" || eventName === "BeforeTool") {
+  // A failed edit wrote nothing.
+  if (/^(?:pretooluse|beforetool|posttoolusefailure)$/i.test(eventName)) {
     return [];
   }
   const snapshots = stringMap(record.snapshots);
@@ -469,7 +493,15 @@ export function editsFromHookEnvelope(
     }
     return opts?.readSnapshot?.(absPath);
   };
-  const edits = normalizePayload(payload, readSnapshot, opts?.readFile);
+  // The before-hook saw that these files did not exist yet.
+  const createdPaths = new Set(
+    (Array.isArray(record.created) ? record.created : [])
+      .filter((item): item is string => typeof item === "string")
+      .map(normPath),
+  );
+  const edits = normalizePayload(payload, readSnapshot, opts?.readFile).map((edit) =>
+    !edit.restore && createdPaths.has(normPath(edit.filePath)) ? { ...edit, created: true } : edit,
+  );
   const userPrompt = extractUserPrompt(payload);
   if (!userPrompt) {
     return edits;
@@ -546,7 +578,10 @@ export function prepareHeldEdit(
   if (previous === undefined && baseline !== undefined) {
     previous = baseline;
   }
-  if (previous === undefined && landed !== undefined && edit.hunks.length > 0) {
+  // The watcher can record the edited text before the hook arrives. That is not the earlier version.
+  const baselineIsLanded =
+    !edit.restore && previous !== undefined && landed !== undefined && equivalentText(previous, landed);
+  if ((previous === undefined || baselineIsLanded) && landed !== undefined && edit.hunks.length > 0) {
     const reverted = revertHunks(landed, edit.hunks);
     if (reverted !== landed) {
       previous = reverted;
@@ -622,6 +657,8 @@ export function planHookInstall(opts: {
   droid?: ConfigInput;
   goose?: ConfigInput;
   antigravity?: ConfigInput;
+  /** Only refresh agents that already have our hooks. Never adds them to another agent. */
+  upgradeOnly?: boolean;
 }): HookInstallPlan {
   const scriptPath = path.join(guardDirectory(opts.homeDir), "notify.js");
   const command = hookCommand(opts.nodePath, scriptPath);
@@ -631,6 +668,17 @@ export function planHookInstall(opts: {
   const installed: string[] = [];
   const unchanged: string[] = [];
   const errors: string[] = [];
+  const merge = (
+    label: string,
+    filePath: string,
+    input: ConfigInput,
+    apply: (value: unknown) => { next: unknown; changed: boolean },
+  ): void => {
+    if (opts.upgradeOnly && !(input.kind === "ok" && mentionsNotifier(input.value))) {
+      return;
+    }
+    mergeProduct(label, filePath, input, apply, writes, installed, unchanged, errors);
+  };
   let pauseCommand: string | undefined;
   const pauseFor = (agent: string): string | undefined => {
     if (typeof opts.pauseSource !== "string") {
@@ -644,91 +692,59 @@ export function planHookInstall(opts: {
     pauseCommand = hookCommand(opts.nodePath, pausePath);
     writes.push({ path: pausePath, contents: opts.pauseSource });
   }
-  if (typeof opts.skillSource === "string" && opts.skillSource.trim()) {
+  if (!opts.upgradeOnly && typeof opts.skillSource === "string" && opts.skillSource.trim()) {
     for (const skillPath of dogfoodSkillPaths(opts.homeDir)) {
       writes.push({ path: skillPath, contents: opts.skillSource });
     }
   }
 
-  mergeProduct(
+  merge(
     "Claude Code",
     path.join(opts.homeDir, ".claude", "settings.json"),
     opts.claude,
     (value) => mergeClaudeSettings(value, command, pauseCommand),
-    writes,
-    installed,
-    unchanged,
-    errors,
   );
-  mergeProduct(
+  merge(
     "Codex",
     path.join(opts.homeDir, ".codex", "hooks.json"),
     opts.codex,
     (value) => mergeCodexHooks(value, command, pauseCommand),
-    writes,
-    installed,
-    unchanged,
-    errors,
   );
-  mergeProduct(
+  merge(
     "Cursor",
     path.join(opts.homeDir, ".cursor", "hooks.json"),
     opts.cursor,
     (value) => mergeCursorHooks(value, command, pauseCommand),
-    writes,
-    installed,
-    unchanged,
-    errors,
   );
-  mergeProduct(
+  merge(
     "Gemini CLI",
     path.join(opts.homeDir, ".gemini", "settings.json"),
     opts.gemini ?? { kind: "missing" },
     (value) => mergeGeminiSettings(value, command, pauseCommand),
-    writes,
-    installed,
-    unchanged,
-    errors,
   );
-  mergeProduct(
+  merge(
     "Copilot CLI",
     path.join(opts.homeDir, ".copilot", "hooks", "comprehension-guard.json"),
     opts.copilot ?? { kind: "missing" },
     (value) => mergeCopilotHooks(value, command, pauseFor("copilot")),
-    writes,
-    installed,
-    unchanged,
-    errors,
   );
-  mergeProduct(
+  merge(
     "Droid",
     path.join(opts.homeDir, ".factory", "hooks.json"),
     opts.droid ?? { kind: "missing" },
     (value) => mergeDroidHooks(value, command, pauseCommand),
-    writes,
-    installed,
-    unchanged,
-    errors,
   );
-  mergeProduct(
+  merge(
     "Goose",
     path.join(opts.homeDir, ".agents", "plugins", "comprehension-guard", "hooks", "hooks.json"),
     opts.goose ?? { kind: "missing" },
     (value) => mergeGooseHooks(value, command, pauseFor("goose")),
-    writes,
-    installed,
-    unchanged,
-    errors,
   );
-  mergeProduct(
+  merge(
     "Antigravity",
     path.join(opts.homeDir, ".gemini", "config", "hooks.json"),
     opts.antigravity ?? { kind: "missing" },
     (value) => mergeAntigravityHooks(value, snapshotCommand, command, pauseFor("antigravity")),
-    writes,
-    installed,
-    unchanged,
-    errors,
   );
   const pluginPath = path.join(opts.homeDir, ".agents", "plugins", "comprehension-guard", "plugin.json");
   const pluginContents =
@@ -741,7 +757,9 @@ export function planHookInstall(opts: {
       null,
       2,
     ) + "\n";
-  writes.push({ path: pluginPath, contents: pluginContents });
+  if (!opts.upgradeOnly) {
+    writes.push({ path: pluginPath, contents: pluginContents });
+  }
 
   return { scriptPath, writes, installed, unchanged, errors };
 }
@@ -1197,6 +1215,8 @@ function mergeClaudeSettings(
   let changed = createdHooks;
   changed = upsertClaudeEvent(hooks, "PreToolUse", command, false, CLAUDE_MATCHER) || changed;
   changed = upsertClaudeEvent(hooks, "PostToolUse", command, true, CLAUDE_MATCHER) || changed;
+  // PostToolUse does not run for a command that exits with an error, and it may still have written files.
+  changed = upsertClaudeEvent(hooks, "PostToolUseFailure", command, true, CLAUDE_SHELL_MATCHER) || changed;
   if (pauseCommand) {
     changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, CLAUDE_PAUSE_MATCHER) || changed;
   }
@@ -1228,7 +1248,10 @@ const DROID_MATCHER = "Create|Edit|ApplyPatch|Bash|Shell";
 const DROID_PAUSE_MATCHER = DROID_MATCHER;
 const GOOSE_MATCHER = "^(write|edit|shell|bash)$";
 const GOOSE_PAUSE_MATCHER = GOOSE_MATCHER;
-const ANTIGRAVITY_MATCHER = "write_to_file|replace_file_content|multi_replace_file_content";
+/** Antigravity 2 renamed its file tools. The last three are the names older versions use. */
+const ANTIGRAVITY_PAUSE_MATCHER = "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content";
+const ANTIGRAVITY_MATCHER = "run_command|" + ANTIGRAVITY_PAUSE_MATCHER;
+const CURSOR_SHELL_MATCHER = "Shell";
 
 function mergeCopilotHooks(
   value: unknown,
@@ -1338,7 +1361,7 @@ function mergeAntigravityHooks(
   changed = upsertClaudeEvent(block, "PreToolUse", snapshotCommand, false, ANTIGRAVITY_MATCHER, 30) || changed;
   changed = upsertClaudeEvent(block, "PostToolUse", notifyCommand, false, ANTIGRAVITY_MATCHER, 30) || changed;
   if (pauseCommand) {
-    changed = upsertPauseHook(block, "PreToolUse", pauseCommand, ANTIGRAVITY_MATCHER, 600) || changed;
+    changed = upsertPauseHook(block, "PreToolUse", pauseCommand, ANTIGRAVITY_PAUSE_MATCHER, 600) || changed;
   }
   if (JSON.stringify(existing) !== JSON.stringify(block)) {
     root["comprehension-guard"] = block;
@@ -1395,10 +1418,31 @@ function mergeCursorHooks(
     changed = true;
   }
   hooks.afterFileEdit = nextList;
+  // afterFileEdit only covers the edit tools. The pause hook reports the start of a command, these report its end.
+  for (const eventName of ["postToolUse", "postToolUseFailure"]) {
+    changed = upsertCursorShellEnd(hooks, eventName, command) || changed;
+  }
   if (pauseCommand) {
     changed = upsertCursorPause(hooks, pauseCommand) || changed;
   }
   return { next: root, changed };
+}
+
+function upsertCursorShellEnd(hooks: Record<string, unknown>, eventName: string, command: string): boolean {
+  const list = Array.isArray(hooks[eventName]) ? [...(hooks[eventName] as unknown[])] : [];
+  const at = list.findIndex((entry) => isNotifyCommand(asRecord(entry)?.command));
+  const current = at >= 0 ? asRecord(list[at]) : undefined;
+  if (current && current.command === command && current.matcher === CURSOR_SHELL_MATCHER) {
+    return false;
+  }
+  const next = { ...current, command, matcher: CURSOR_SHELL_MATCHER };
+  if (at >= 0) {
+    list[at] = next;
+  } else {
+    list.push(next);
+  }
+  hooks[eventName] = list;
+  return true;
 }
 
 function upsertCursorPause(hooks: Record<string, unknown>, pauseCommand: string): boolean {

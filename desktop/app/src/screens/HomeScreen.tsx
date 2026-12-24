@@ -28,7 +28,7 @@ const rankLabels: Record<RankReport["stage"], string> = {
 const statRows: { key: keyof RankReport["stats"]; title: string; detail: string }[] = [
   { key: "streak", title: "Streak", detail: "Checks you stayed for" },
   { key: "iq", title: "IQ", detail: "Average concept mastery" },
-  { key: "recall", title: "Recall", detail: "Follow-ups with the code hidden" },
+  { key: "recall", title: "Recall", detail: "Follow-ups on code you kept" },
   { key: "range", title: "Range", detail: "Concepts above the mastery line" },
   { key: "grit", title: "Grit", detail: "Recent checks you answered" },
 ];

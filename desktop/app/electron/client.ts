@@ -169,7 +169,11 @@ export class DashboardClient {
       const page = v as { cards?: DueCard[] } | null;
       return !!page && Array.isArray(page.cards) && page.cards.every((card) =>
         !!card && typeof card.concept === "string" && timestamp(card.dueAt) &&
-        (card.topic === undefined || typeof card.topic === "string"));
+        typeof card.cardId === "string" &&
+        (card.topic === undefined || typeof card.topic === "string") &&
+        (card.filePath === undefined || typeof card.filePath === "string") &&
+        (card.editor === undefined || typeof card.editor === "string") &&
+        (card.project === undefined || (!!card.project && typeof card.project.id === "string")));
     });
   }
 
@@ -182,14 +186,19 @@ export class DashboardClient {
     });
   }
 
-  readMap(): Promise<Result<MapPage>> {
-    return this.request("/v1/map", (v): v is MapPage => {
+  readMap(projectId?: string): Promise<Result<MapPage>> {
+    if (projectId !== undefined && !isProjectId(projectId)) return Promise.resolve({ ok: false, error: "Invalid project ID." });
+    const filter = projectId === undefined ? "" : "?projectId=" + encodeURIComponent(projectId);
+    return this.request("/v1/map" + filter, (v): v is MapPage => {
       const page = v as MapPage | null;
-      return !!page && Array.isArray(page.files) && Array.isArray(page.edges) &&
+      return !!page && page.projectId === (projectId ?? null) && Array.isArray(page.files) && Array.isArray(page.edges) &&
         page.files.every((file) => typeof file.path === "string" && typeof file.score === "number" &&
           ["understood", "in-progress", "not-yet", "skipped"].includes(file.status) &&
           (file.concept === undefined || typeof file.concept === "string") &&
-          (file.topic === undefined || typeof file.topic === "string")) &&
+          (file.topic === undefined || typeof file.topic === "string") &&
+          (file.projectId === undefined || typeof file.projectId === "string") &&
+          (file.review === undefined || (!!file.review && typeof file.review.cardId === "string")) &&
+          (projectId === undefined || file.projectId === projectId)) &&
         page.edges.every((edge) => typeof edge.fromPath === "string" && typeof edge.toPath === "string");
     });
   }

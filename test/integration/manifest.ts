@@ -18,7 +18,7 @@ export type ScenarioMeta = {
   /** One entry per phase. */
   phases: LaunchEnd[];
   /** Setup the orchestrator does before the first launch (editor closed). */
-  preLaunch?: "inbox-event";
+  preLaunch?: "inbox-event" | "existing-files";
 };
 
 /** Shared fixture text, so the orchestrator and the suite agree on file contents. */
@@ -36,6 +36,13 @@ export const AGENT_NEW_BODY = [
   "}",
   "",
 ].join("\n");
+
+/** On disk before the editor starts, and never opened in it. */
+export const EXISTING_FILES: Record<string, string> = {
+  "src/legacy.mjs": Array.from({ length: 20 }, (_, i) => `export const legacy${i} = ${i};`).join("\n") + "\n",
+  "src/seeded.js": "export const seeded = 1;\n",
+  "src/second.js": "export const second = 2;\n",
+};
 
 export const SCENARIOS: ScenarioMeta[] = [
   // Paste path
@@ -81,4 +88,18 @@ export const SCENARIOS: ScenarioMeta[] = [
   { id: "agent-crash", path: "agent", title: "Kill the extension host during the agent quiz", phases: ["crash", "normal"] },
   { id: "agent-two-files-crash", path: "agent", title: "Agent edits two files; crash while the first quiz is open", phases: ["crash", "normal"] },
   { id: "agent-inbox-replay-crash", path: "agent", title: "Event left in the inbox while VS Code is closed, crash during its quiz, restart", phases: ["crash", "normal"], preLaunch: "inbox-event" },
+
+  // Spaced review. The second launch runs with the clock two days ahead.
+  { id: "review-two-days-later", path: "agent", title: "Pass a check, reopen the project two days later, accept the review", phases: ["normal", "normal"] },
+
+  // Edits an agent makes through a terminal command, in files the editor never opened
+  { id: "shell-unopened-file-fail", path: "agent", title: "Shell edit to an unopened .mjs file, close the quiz", phases: ["normal"], preLaunch: "existing-files" },
+  { id: "shell-new-file-fail", path: "agent", title: "Shell command creates a file, close the quiz", phases: ["normal"], preLaunch: "existing-files" },
+  { id: "shell-move-file", path: "agent", title: "Shell command moves an existing file", phases: ["normal"], preLaunch: "existing-files" },
+  { id: "shell-long-command", path: "agent", title: "Shell command writes 11 seconds after it starts", phases: ["normal"], preLaunch: "existing-files" },
+  { id: "shell-write-during-quiz", path: "agent", title: "Shell command writes a second file while a quiz is open", phases: ["normal"], preLaunch: "existing-files" },
+  { id: "cursor-shell-edit", path: "agent", title: "Cursor agent edits a file through its Shell tool, close the quiz", phases: ["normal"], preLaunch: "existing-files" },
+  { id: "antigravity-shell-edit", path: "agent", title: "Antigravity edits a file through run_command, close the quiz", phases: ["normal"], preLaunch: "existing-files" },
+  { id: "antigravity-edit-file", path: "agent", title: "Antigravity edits a file with edit_file, close the quiz", phases: ["normal"], preLaunch: "existing-files" },
+  { id: "antigravity-write-file", path: "agent", title: "Antigravity creates a file with write_file, close the quiz", phases: ["normal"], preLaunch: "existing-files" },
 ];

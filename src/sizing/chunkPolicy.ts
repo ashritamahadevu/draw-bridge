@@ -178,7 +178,8 @@ function withinDays(value: string | undefined, now: number, days: number): boole
   return delta >= -1 && delta <= days;
 }
 
-function hasSteps(unit: UnitFact): boolean {
+/** True when there is an order worth asking about. */
+export function hasSteps(unit: UnitFact): boolean {
   return unit.branches + unit.loops >= 2 || unit.calls.length >= 2;
 }
 

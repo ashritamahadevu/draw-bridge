@@ -1,0 +1,530 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { createRequire } from "node:module";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { DashboardDatabase } from "../desktop/backend/database";
+import { DashboardOutbox } from "../src/dashboard/outbox";
+import type { RecallEvent } from "../src/dashboard/protocol";
+import { clearQuestionCache } from "../src/llm";
+import { dueCards, getCards, getMastery, rememberCheck, scheduleReview } from "../src/memory/remember";
+import { deservesCard, labelOf, locate, targetFor } from "../src/memory/reviewTarget";
+import { durableState } from "../src/memory/durableState";
+import { CODE_OPENS, runSession } from "../src/quiz";
+import { analyzeFile } from "../src/sizing/analyze";
+import type { GeneratedQuestion, RecallCard, ReviewTarget } from "../src/types";
+import { offerLoginRecall, resumePendingReview, startRecall } from "../src/walkthrough";
+import { fakeContext, FREE_TEXT_QUESTION, judgeJson, MCQ_QUESTION } from "./network/harness";
+import { answers, editorLog, executed, infoMessages, panels, resetStub, settings, Uri, warnMessages, workspace } from "./network/vscodeStub";
+
+const DAY = 86_400_000;
+const CAMERA = `import cv2
+
+
+class Camera:
+    def __init__(self, index=0):
+        self.index = index
+        self.cap = None
+
+    def read(self):
+        ok, frame = self.cap.read()
+        if not ok:
+            return None
+        return cv2.flip(frame, 1) if self.mirror else frame
+
+
+class FPSCounter:
+    def __init__(self, window=30):
+        self.times = []
+        self.window = window
+
+
+def main():
+    camera = Camera()
+    while True:
+        frame = camera.read()
+        if frame is None:
+            break
+`;
+
+async function project(t: TestContext, name: string, files: Record<string, string>) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "drawbridge-" + name + "-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  for (const [file, text] of Object.entries(files)) {
+    await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await fs.writeFile(path.join(root, file), text);
+  }
+  return { root, folder: { uri: Uri.folder(root), name, index: 0 } };
+}
+
+async function setUp(t: TestContext, files: Record<string, string> = { "src/camera.py": CAMERA }) {
+  resetStub();
+  clearQuestionCache();
+  settings.set("comprehensionGuard.desktopSyncEnabled", false);
+  settings.set("comprehensionGuard.provider", "ollama");
+  settings.set("comprehensionGuard.checkPreset", "quick");
+  const dummy = await project(t, "DummyCV", files);
+  workspace.workspaceFolders = [dummy.folder];
+  t.after(() => resetStub());
+  return { ...dummy, context: fakeContext() };
+}
+
+async function targetsIn(root: string, file: string): Promise<Map<string, ReviewTarget>> {
+  const full = path.join(root, file);
+  const { units } = await analyzeFile(full, await fs.readFile(full, "utf8"));
+  const targets = units.map((unit) => targetFor(unit, full)).filter((target): target is ReviewTarget => target !== undefined);
+  return new Map(targets.map((target) => [labelOf(target), target]));
+}
+
+/** A card that came due an hour ago. */
+async function dueCard(context: ReturnType<typeof fakeContext>, target: ReviewTarget, repetitions = 1): Promise<void> {
+  const card: RecallCard = {
+    concept: target.concept, topic: labelOf(target), target, ease: 2.5, intervalDays: 1, repetitions,
+    dueAt: Date.now() - 3_600_000, stability: 1, difficulty: 7.5, lastReview: Date.now() - DAY,
+  };
+  await context.globalState.update("comprehensionGuard.recallCards", [...getCards(context as never), card]);
+}
+
+/** Answers every request for a question and keeps the prompts. */
+function fakeModel(t: TestContext): string[] {
+  const prompts: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (_input, init) => {
+    prompts.push(String(init?.body));
+    const content = { ...MCQ_QUESTION, question: "Question " + prompts.length + "?" };
+    return new Response(JSON.stringify({ message: { content: JSON.stringify(content) } }), { headers: { "Content-Type": "application/json" } });
+  };
+  t.after(() => { globalThis.fetch = real; });
+  return prompts;
+}
+
+async function until(ready: () => boolean, what: string): Promise<void> {
+  const start = Date.now();
+  while (!ready()) {
+    if (Date.now() - start > 5000) throw new Error("Timed out waiting for " + what);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+const started = new WeakSet<object>();
+
+async function shown(count: number): Promise<(typeof panels)[number]> {
+  await until(() => panels.length === 1, "the quiz");
+  // The page says it is ready once. Saying it again would replay the last message.
+  if (!started.has(panels[0])) {
+    started.add(panels[0]);
+    panels[0].fromWebview({ type: "ready" });
+  }
+  await until(() => panels[0].questions().length === count, "question " + count);
+  return panels[0];
+}
+
+async function answerRight(count: number): Promise<void> {
+  const panel = await shown(count);
+  const passes = panel.feedback().filter((item) => item.passed === true).length;
+  panel.fromWebview({ type: "submit", selectedIndex: 1 });
+  await until(() => panel.feedback().filter((item) => item.passed === true).length > passes, "the pass");
+  panel.fromWebview({ type: "next_question" });
+}
+
+const cardOf = (context: ReturnType<typeof fakeContext>, target: ReviewTarget) =>
+  getCards(context as never).find((card) => card.target?.cardId === target.cardId);
+
+test("functions that share a name get their own cards", async (t) => {
+  const { root } = await setUp(t, { "src/camera.py": CAMERA, "src/hands.py": "def main():\n    run()\n" });
+  const camera = await targetsIn(root, "src/camera.py");
+  const hands = await targetsIn(root, "src/hands.py");
+  assert.ok(camera.has("Camera.read"));
+  assert.notEqual(camera.get("Camera.__init__")!.cardId, camera.get("FPSCounter.__init__")!.cardId);
+  assert.notEqual(camera.get("main")!.cardId, hands.get("main")!.cardId);
+  assert.equal(camera.get("Camera.read")!.filePath, "src/camera.py");
+  assert.equal((await targetsIn(root, "src/camera.py")).get("main")!.cardId, camera.get("main")!.cardId);
+});
+
+/** VS Code's extension storage, including `restoreOlderCopy`, which undoes everything saved since `keepCopy`. */
+function forgetfulState() {
+  let value: Record<string, unknown> = {};
+  let older = "{}";
+  return {
+    keepCopy: () => { older = JSON.stringify(value); },
+    restoreOlderCopy: () => { value = JSON.parse(older) as Record<string, unknown>; },
+    keys: () => Object.keys(value),
+    get: (key: string, fallback?: unknown) => value[key] ?? fallback,
+    update: async (key: string, next: unknown) => { value[key] = next; },
+    setKeysForSync: () => undefined,
+  };
+}
+
+test("saves that VS Code undoes are put back", async () => {
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 60));
+  const inner = forgetfulState();
+  const state = durableState(inner as never, 10);
+  await state.update("queue", [1]);
+  inner.keepCopy();
+  const attempts = ["first"];
+  await state.update("attempts", attempts);
+  attempts.push("changed by the caller later");
+  await state.update("cards", ["read"]);
+  inner.restoreOlderCopy();
+  assert.equal(inner.get("cards"), undefined);
+  assert.deepEqual(state.get("cards"), ["read"], "readers never see the gap");
+  assert.ok(state.keys().includes("cards"));
+  await pause();
+  assert.deepEqual(inner.get("attempts"), ["first"]);
+  assert.deepEqual(inner.get("cards"), ["read"]);
+
+  // Once settled, another window's change is not undone.
+  await inner.update("cards", ["read", "open"]);
+  await pause();
+  assert.deepEqual(state.get("cards"), ["read", "open"]);
+  await state.update("cards", undefined);
+  assert.equal(state.get("cards", "none"), "none");
+});
+
+test("two windows saving the same cards do not fight, and the newer save wins", async () => {
+  const shared = forgetfulState();
+  let writes = 0;
+  const counted = { ...shared, update: async (key: string, value: unknown) => { writes += 1; await shared.update(key, value); } };
+  const a = durableState(counted as never, 10);
+  const b = durableState(counted as never, 10);
+  await a.update("cards", ["A"]);
+  await b.update("cards", ["A", "B"]);
+  assert.deepEqual(a.get("cards"), ["A", "B"], "the first window reads the newer save at once");
+  await a.update("cards", [...a.get<string[]>("cards", []), "A2"]);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(shared.get("cards"), ["A", "B", "A2"]);
+  assert.equal(writes, 3);
+});
+
+test("a save is put back even when VS Code returns to a copy from two saves ago", async () => {
+  const inner = forgetfulState();
+  const state = durableState(inner as never, 10);
+  await inner.update("cards", ["old"]);
+  inner.keepCopy();
+  await state.update("cards", ["old", "one"]);
+  await state.update("cards", ["old", "one", "two"]);
+  inner.restoreOlderCopy();
+  assert.deepEqual(state.get("cards"), ["old", "one", "two"]);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.deepEqual(inner.get("cards"), ["old", "one", "two"]);
+});
+
+test("a file outside the open project gets no card", async (t) => {
+  await setUp(t);
+  const other = await project(t, "Other", { "a.py": "def main():\n    run()\n" });
+  assert.equal((await targetsIn(other.root, "a.py")).size, 0);
+  assert.equal(targetFor(undefined, "/x/a.py"), undefined);
+});
+
+test("tests and passed one-liners get no card, and a missed one-liner does", async (t) => {
+  const { root, context } = await setUp(t);
+  const read = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  assert.equal(deservesCard(read, true), true);
+  assert.equal(deservesCard({ ...read, value: 0.3 }, true), false);
+  assert.equal(deservesCard({ ...read, value: 0.3 }, false), true);
+  for (const filePath of ["tests/test_camera.py", "src/camera.test.ts", "test/a.py", "src/__tests__/a.ts"]) {
+    assert.equal(deservesCard({ ...read, filePath }, false), false, filePath);
+  }
+  assert.equal(deservesCard({ ...read, filePath: "src/contest.py" }, true), true);
+  await scheduleReview(context as never, { ...read, value: 0.3 }, "remembered", 1);
+  assert.equal(getCards(context as never).length, 0);
+});
+
+test("a check schedules its function once, and repeat passes that day do not stretch it", async (t) => {
+  const { root, context } = await setUp(t);
+  const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  const record = {
+    timestamp: Date.now(), language: "python", charCount: 1, mode: "multiple-choice" as const, conceptTags: ["io"],
+    passed: true, followups: 0, judgeConfigId: "x", score: 1, target,
+  };
+  for (let i = 0; i < 3; i += 1) await rememberCheck(context as never, { ...record, timestamp: record.timestamp + i });
+  assert.equal(getCards(context as never).length, 1);
+  assert.equal(cardOf(context, target)!.intervalDays, 1);
+  assert.equal(cardOf(context, target)!.repetitions, 1);
+});
+
+test("a function is found after it shifts, changes, or moves, and is gone after it is deleted", async (t) => {
+  const { root } = await setUp(t);
+  const file = path.join(root, "src/camera.py");
+  const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  const find = async () => {
+    const located = await locate(target);
+    return located.kind === "found" ? [located.target.filePath, located.fact.startLine] : located.kind;
+  };
+  assert.deepEqual(await find(), ["src/camera.py", 9]);
+  await fs.writeFile(file, "# one\n# two\n" + CAMERA);
+  assert.deepEqual(await find(), ["src/camera.py", 11]);
+  await fs.writeFile(file, CAMERA.replace("def read(self):", "def read(self, retries=2):"));
+  assert.deepEqual(await find(), ["src/camera.py", 9]);
+  await fs.rm(file);
+  await fs.writeFile(path.join(root, "webcam.py"), CAMERA);
+  assert.deepEqual(await find(), ["webcam.py", 9]);
+  await fs.writeFile(path.join(root, "copy.py"), CAMERA);
+  assert.equal(await find(), "unknown");
+  await fs.rm(path.join(root, "copy.py"));
+  await fs.writeFile(path.join(root, "webcam.py"), "def other():\n    pass\n");
+  assert.equal(await find(), "gone");
+});
+
+test("a review opens the function first, asks about its code, and moves the schedule once", async (t) => {
+  const { root, context } = await setUp(t);
+  const prompts = fakeModel(t);
+  const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  await dueCard(context, target);
+  const review = startRecall(context as never, target.cardId);
+  await answerRight(1);
+  await answerRight(2);
+  await review;
+  assert.deepEqual(editorLog, ["show camera.py", "highlight 9-13", "panel", "clear"]);
+  assert.ok(prompts[0].includes("cv2.flip(frame, 1)"));
+  assert.ok(!prompts[0].includes("already asked"));
+  assert.ok(prompts[1].includes("already asked") && prompts[1].includes("Question 1?"));
+  assert.equal(panels[0].questions()[0].progressTotal, 2);
+  const card = cardOf(context, target)!;
+  assert.equal(card.repetitions, 2);
+  assert.equal(card.intervalDays, 6);
+  assert.equal(executed.length, 0);
+});
+
+test("a miss adds a follow-up, and closing after it still counts the miss", async (t) => {
+  const { root, context } = await setUp(t);
+  fakeModel(t);
+  const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  await dueCard(context, target);
+  const review = startRecall(context as never, target.cardId);
+  const panel = await shown(1);
+  panel.fromWebview({ type: "submit", selectedIndex: 0 });
+  await until(() => panel.questions().length === 2, "the struck option");
+  assert.equal(panel.questions()[1].progressTotal, 3);
+  panel.dispose();
+  await review;
+  assert.equal(cardOf(context, target)!.repetitions, 0);
+  assert.equal(cardOf(context, target)!.intervalDays, 1);
+  assert.equal(editorLog.at(-1), "clear");
+});
+
+/** Runs a one-question review on a card with a six-day gap. */
+async function reviewWith(t: TestContext, question: object) {
+  const { root, context } = await setUp(t);
+  const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  await dueCard(context, target, 2);
+  await context.globalState.update("comprehensionGuard.recallCards", getCards(context as never).map((card) => ({ ...card, intervalDays: 6 })));
+  const done = runSession(context as never, {
+    snippet: "def read(self): ...", language: "python", recall: true, questions: [question as GeneratedQuestion],
+    review: { target, planned: 1, next: async () => null, reveal: async () => ({ dispose() {} }) },
+  });
+  const panel = await shown(1);
+  const reply = async (message: object) => {
+    const before = panel.feedback().length;
+    panel.fromWebview(message);
+    await until(() => panel.feedback().length > before, "feedback");
+  };
+  return { context, target, panel, reply, done };
+}
+
+const ORDERING = { kind: "ordering", question: "Order?", referenceAnswer: "x", criteria: [], conceptTags: ["io"], flagged: false, items: ["a", "b", "c", "d"], correctOrder: [0, 1, 2, 3] };
+
+test("a miss put right on a retry shortens the gap, by less when the first try was close", async (t) => {
+  const mcq = await reviewWith(t, MCQ_QUESTION);
+  await mcq.reply({ type: "submit", selectedIndex: 0 });
+  await mcq.reply({ type: "submit", selectedIndex: 1 });
+  mcq.panel.fromWebview({ type: "next_question" });
+  await mcq.done;
+  assert.equal(cardOf(mcq.context, mcq.target)!.intervalDays, 3);
+
+  const ordering = await reviewWith(t, ORDERING);
+  await ordering.reply({ type: "submit", order: [1, 0, 2, 3] });
+  await ordering.reply({ type: "submit", order: [0, 1, 2, 3] });
+  ordering.panel.fromWebview({ type: "next_question" });
+  await ordering.done;
+  assert.equal(cardOf(ordering.context, ordering.target)!.intervalDays, 5);
+});
+
+test("a nearly right answer that is never fixed is a miss, and still earns partial mastery", async (t) => {
+  const ordering = await reviewWith(t, ORDERING);
+  await ordering.reply({ type: "submit", order: [1, 0, 2, 3] });
+  ordering.panel.fromWebview({ type: "next_question" });
+  await ordering.done;
+  assert.equal(cardOf(ordering.context, ordering.target)!.intervalDays, 1);
+
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  const masteryAfter = async (verdicts: ("pass" | "fail")[]) => {
+    globalThis.fetch = async () => new Response(JSON.stringify({ message: { content: JSON.stringify(judgeJson(verdicts)) } }), { headers: { "Content-Type": "application/json" } });
+    const review = await reviewWith(t, FREE_TEXT_QUESTION);
+    await review.reply({ type: "submit", answer: "It adds every item to a running total and returns that." });
+    review.panel.fromWebview({ type: "next_question" });
+    await review.done;
+    assert.equal(cardOf(review.context, review.target)!.intervalDays, 1);
+    return getMastery(review.context as never).find((row) => row.concept === "control-flow")!.mastery;
+  };
+  assert.ok(await masteryAfter(["fail", "pass"]) > await masteryAfter(["fail", "fail"]));
+});
+
+test("closing or bypassing before an answer leaves the schedule alone and clears the highlight", async (t) => {
+  for (const leave of ["close", "bypass"] as const) {
+    const { root, context } = await setUp(t);
+    fakeModel(t);
+    const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+    await dueCard(context, target);
+    const before = cardOf(context, target);
+    const review = startRecall(context as never, target.cardId);
+    const panel = await shown(1);
+    if (leave === "close") panel.dispose();
+    else panel.fromWebview({ type: "bypass" });
+    await review;
+    assert.deepEqual(cardOf(context, target), before, leave);
+    assert.equal(editorLog.at(-1), "clear", leave);
+  }
+});
+
+test("a kind marked after-answer keeps the code closed until the first answer", async (t) => {
+  const { root, context } = await setUp(t);
+  fakeModel(t);
+  assert.deepEqual([...new Set(Object.values(CODE_OPENS))], ["start"]);
+  CODE_OPENS["multiple-choice"] = "after-answer";
+  t.after(() => { CODE_OPENS["multiple-choice"] = "start"; });
+  const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  await dueCard(context, target);
+  const review = startRecall(context as never, target.cardId);
+  await shown(1);
+  assert.deepEqual(editorLog, ["panel"]);
+  await answerRight(1);
+  assert.deepEqual(editorLog, ["panel", "show camera.py", "highlight 9-13"]);
+  await answerRight(2);
+  await review;
+  assert.equal(editorLog.filter((line) => line.startsWith("show")).length, 1);
+});
+
+test("the startup prompt names the function and stays quiet in another project", async (t) => {
+  const { root, context } = await setUp(t);
+  const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  await dueCard(context, target);
+  await offerLoginRecall(context as never);
+  assert.deepEqual(infoMessages, ["Review Camera.read in camera.py? It is due based on your last check."]);
+  infoMessages.length = 0;
+  workspace.workspaceFolders = [(await project(t, "Other", { "a.py": "" })).folder];
+  assert.equal(dueCards(context as never).length, 0);
+  await offerLoginRecall(context as never);
+  assert.deepEqual(infoMessages, []);
+});
+
+test("the startup prompt skips a deleted function, and cards with no function are never offered", async (t) => {
+  const { root, context } = await setUp(t);
+  const targets = await targetsIn(root, "src/camera.py");
+  const read = targets.get("Camera.read")!;
+  const legacy: RecallCard = { concept: "io", topic: "def close(self):", ease: 2.5, intervalDays: 1, repetitions: 1, dueAt: 1, stability: 1, difficulty: 7, lastReview: 1 };
+  await context.globalState.update("comprehensionGuard.recallCards", [legacy]);
+  await dueCard(context, { ...read, unit: "grab", signature: "def grab(self):", cardId: "b".repeat(32) });
+  await dueCard(context, read);
+  await offerLoginRecall(context as never);
+  assert.equal(infoMessages.length, 1);
+  assert.match(infoMessages[0], /Camera\.read/);
+  assert.equal(getCards(context as never).find((card) => card.target?.unit === "grab")?.retired, true);
+  assert.ok(getCards(context as never).some((card) => !card.target));
+});
+
+test("a review for a closed project offers to open it and resumes there", async (t) => {
+  const { root, folder, context } = await setUp(t);
+  fakeModel(t);
+  const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  await dueCard(context, target);
+  workspace.workspaceFolders = [(await project(t, "Other", { "a.py": "" })).folder];
+  answers.set("Camera.read is in DummyCV", "Open project");
+  await startRecall(context as never, target.cardId);
+  assert.equal(executed.length, 1);
+  assert.equal(executed[0][0], "vscode.openFolder");
+  assert.equal(String(executed[0][1]), target.projectUri);
+  assert.equal(panels.length, 0);
+  assert.equal(await resumePendingReview(context as never), false);
+  workspace.workspaceFolders = [folder];
+  const resumed = resumePendingReview(context as never);
+  (await shown(1)).dispose();
+  assert.equal(await resumed, true);
+  assert.equal(await resumePendingReview(context as never), false);
+  await context.globalState.update("comprehensionGuard.pendingReview", { cardId: target.cardId, at: Date.now() - 11 * 60_000 });
+  assert.equal(await resumePendingReview(context as never), false);
+  await startRecall(context as never, "c".repeat(32));
+  assert.match(warnMessages.at(-1)!, /no saved review/);
+});
+
+test("the dashboard gets the function and its editor, never the local folder", async (t) => {
+  const { root, context } = await setUp(t);
+  settings.set("comprehensionGuard.desktopSyncEnabled", true);
+  t.after(() => fs.rm(context.globalStorageUri.fsPath, { recursive: true, force: true }));
+  const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  await scheduleReview(context as never, target, "remembered", 1);
+  const box = path.join(context.globalStorageUri.fsPath, "dashboard-outbox");
+  const texts = await Promise.all((await fs.readdir(box)).filter((file) => file.endsWith(".json")).map((file) => fs.readFile(path.join(box, file), "utf8")));
+  const saved = texts.find((text) => text.includes("recall.updated"))!;
+  const event = JSON.parse(saved) as RecallEvent;
+  assert.equal(event.cardId, target.cardId);
+  assert.equal(event.filePath, "src/camera.py");
+  assert.equal(event.project?.name, "DummyCV");
+  assert.equal(event.editor, "vscode");
+  assert.ok(!saved.includes(path.basename(root)));
+  assert.ok(new DashboardOutbox(box));
+});
+
+function recallEvent(fields: Partial<RecallEvent>): RecallEvent {
+  return {
+    schemaVersion: 1, type: "recall.updated", eventId: "recall-" + (fields.cardId ?? "old"), installationId: "install", occurredAt: 1000,
+    concept: "io", ease: 2.5, intervalDays: 1, repetitions: 1, dueAt: 2000, stability: 1, difficulty: 7, lastReview: 1000, ...fields,
+  };
+}
+
+test("two functions on one concept both reach the dashboard, and a map file links to its own card", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "drawbridge-db-"));
+  const database = new DashboardDatabase(path.join(root, "d.sqlite"));
+  t.after(async () => { database.close(); await fs.rm(root, { recursive: true, force: true }); });
+  const project = { id: "p1", name: "DummyCV" };
+  const a = recallEvent({ cardId: "a".repeat(32), topic: "Camera.read", filePath: "src/camera.py", project, editor: "cursor" });
+  const b = recallEvent({ cardId: "b".repeat(32), topic: "draw_hand", filePath: "src/hands.py", project, dueAt: 9000 });
+  database.insert(a);
+  database.insert(b);
+  database.insert(recallEvent({ topic: "def close(self):" }));
+  assert.deepEqual(database.recall().map((card) => card.topic), ["Camera.read", "draw_hand"]);
+  assert.deepEqual(database.recall(5000).map((card) => card.topic), ["Camera.read"]);
+  const file = (filePath: string) => ({
+    schemaVersion: 1 as const, type: "file.updated" as const, eventId: filePath, installationId: "install", occurredAt: 1, path: filePath,
+    concepts: ["io"], topic: "", passed: true, aiWritten: true, core: true, complexity: 1, centrality: 0, updatedAt: 1, project,
+  });
+  database.insert(file("src/camera.py"));
+  database.insert(file("src/none.py"));
+  const { files } = database.map(5000);
+  assert.deepEqual(files.map((item) => item.review), [{ cardId: a.cardId, editor: "cursor" }, undefined]);
+  database.insert({ ...a, retired: true });
+  assert.deepEqual(database.recall().map((card) => card.topic), ["draw_hand"]);
+  database.insert({ ...a, lastReview: 1500 });
+  assert.equal(database.recall().length, 2);
+});
+
+test("a dashboard from before this change keeps every row", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "drawbridge-old-db-"));
+  const file = path.join(root, "d.sqlite");
+  const { DatabaseSync } = createRequire(__filename)("node:sqlite") as { DatabaseSync: new (file: string) => {
+    exec(sql: string): void; close(): void;
+    prepare(sql: string): { run(...args: unknown[]): void; all(): { card_id: string; event_json: string }[] };
+  } };
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE recall_cards (installation_id TEXT NOT NULL, concept TEXT NOT NULL, due_at INTEGER NOT NULL,
+    last_review INTEGER NOT NULL, event_json TEXT NOT NULL, PRIMARY KEY (installation_id, concept))`);
+  for (const concept of ["io", "control-flow", "complexity"]) {
+    old.prepare("INSERT INTO recall_cards VALUES (?, ?, ?, ?, ?)").run("install", concept, 1, 1, JSON.stringify(recallEvent({ concept })));
+  }
+  // A new extension can reach an old desktop app before it restarts.
+  old.prepare("INSERT INTO recall_cards VALUES (?, ?, ?, ?, ?)").run("install", "routing", 1, 1, JSON.stringify(recallEvent({ concept: "routing", cardId: "a".repeat(32), topic: "Camera.read" })));
+  old.close();
+  // Opened twice: the second start must not migrate again.
+  new DashboardDatabase(file).close();
+  const database = new DashboardDatabase(file);
+  database.insert(recallEvent({ cardId: "a".repeat(32), topic: "Camera.read" }));
+  assert.deepEqual(database.recall().map((card) => card.topic), ["Camera.read"]);
+  database.close();
+  const check = new DatabaseSync(file);
+  const rows = check.prepare("SELECT card_id, event_json FROM recall_cards").all();
+  check.close();
+  assert.deepEqual(rows.map((row) => row.card_id).sort(), ["a".repeat(32), "concept:complexity", "concept:control-flow", "concept:io"]);
+  await fs.rm(root, { recursive: true, force: true });
+});

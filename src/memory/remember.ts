@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import type { AttemptRecord, ConceptMastery, FileKnowledge, RecallCard } from "../types";
+import type { AttemptRecord, ConceptMastery, FileKnowledge, RecallCard, ReviewTarget } from "../types";
 import {
   DEFAULT_BKT,
   MCQ_GUESS,
@@ -7,7 +7,8 @@ import {
   nextElo,
   nextMastery,
 } from "./bkt";
-import { newCard, reviewCard } from "./scheduler";
+import { deservesCard, labelOf, openProject } from "./reviewTarget";
+import { advanceCard, newCard, type RecallOutcome } from "./scheduler";
 import { recordFile, recordMastery, recordProfile, recordRecallCard, recordReview, recordSettings } from "../dashboard/service";
 import { queueCard, queueFileKnowledge, queueMastery, queueProfile, queueReview } from "./sync";
 
@@ -26,10 +27,62 @@ export function getCards(context: vscode.ExtensionContext): RecallCard[] {
   return Array.isArray(raw) ? raw : [];
 }
 
-export function dueConcepts(context: vscode.ExtensionContext, now = Date.now()): RecallCard[] {
+export type FunctionCard = RecallCard & { target: ReviewTarget };
+
+/** Due functions in the projects open in this window. Other projects wait until they are opened. */
+export function dueCards(context: vscode.ExtensionContext, now = Date.now()): FunctionCard[] {
   return getCards(context)
-    .filter((card) => card.topic && card.dueAt <= now)
+    .filter((card): card is FunctionCard =>
+      card.target !== undefined && !card.retired && card.dueAt <= now && openProject(card.target) !== undefined)
     .sort((a, b) => a.dueAt - b.dueAt);
+}
+
+export function findCard(context: vscode.ExtensionContext, cardId: string): FunctionCard | undefined {
+  return getCards(context).find((card): card is FunctionCard => card.target?.cardId === cardId);
+}
+
+async function saveCard(context: vscode.ExtensionContext, card: RecallCard, replaces?: string): Promise<void> {
+  const cardId = card.target?.cardId;
+  const rest = getCards(context).filter((item) => {
+    const id = item.target?.cardId;
+    return id === undefined || (id !== cardId && id !== replaces);
+  });
+  await context.globalState.update(CARD_KEY, [...rest, card]);
+  if (!card.retired) {
+    queueCard(context, card);
+  }
+  await recordRecallCard(context, card);
+}
+
+/** Moves one function's schedule. A spaced review calls this once, however many questions it asked. */
+export async function scheduleReview(
+  context: vscode.ExtensionContext,
+  target: ReviewTarget,
+  outcome: RecallOutcome,
+  score: number,
+  now = Date.now(),
+  concept = target.concept,
+): Promise<void> {
+  const existing = findCard(context, target.cardId);
+  if (!existing && !deservesCard(target, outcome === "remembered")) {
+    return;
+  }
+  const card = existing ?? newCard(concept, now, labelOf(target));
+  await saveCard(context, { ...advanceCard(card, outcome, score, now), topic: labelOf(target), target, retired: undefined });
+}
+
+/** Keeps the schedule when a function has moved to another file. */
+export async function moveCard(context: vscode.ExtensionContext, card: FunctionCard, target: ReviewTarget): Promise<void> {
+  if (card.target.cardId === target.cardId) {
+    return;
+  }
+  await recordRecallCard(context, { ...card, retired: true });
+  await saveCard(context, { ...card, topic: labelOf(target), target }, card.target.cardId);
+}
+
+/** Stops offering a function that is gone. Its history stays, in case it is on another branch. */
+export async function retireCard(context: vscode.ExtensionContext, card: FunctionCard): Promise<void> {
+  await saveCard(context, { ...card, retired: true });
 }
 
 export function getFileKnowledge(context: vscode.ExtensionContext): FileKnowledge[] {
@@ -76,19 +129,20 @@ export async function saveProfile(
 }
 
 /**
- * Updates mastery and the recall card after a graded check.
+ * Updates mastery and the function's schedule after a graded check.
  * Bypass and explanation outcomes are not graded and must not call this.
+ * A spaced review passes `schedule: false` and calls `scheduleReview` once at the end.
  */
 export async function rememberCheck(
   context: vscode.ExtensionContext,
   record: AttemptRecord,
+  options: { schedule?: boolean } = {},
 ): Promise<number | undefined> {
   const tags = record.conceptTags.length > 0 ? record.conceptTags : ["unspecified"];
   let firstMastery: number | undefined;
   const score = record.score ?? (record.passed ? 1 : 0);
   const now = record.timestamp;
   const mastery = getMastery(context);
-  const cards = getCards(context);
 
   for (const concept of tags) {
     const prior = mastery.find((row) => row.concept === concept);
@@ -116,23 +170,10 @@ export async function rememberCheck(
     await recordMastery(context, row);
   }
 
-  const topic = record.topic?.trim();
-  if (topic) {
-    const parent = tags[0] ?? "unspecified";
-    const existing = cards.find((item) => item.topic === topic);
-    const card = reviewCard(existing ?? newCard(parent, now, topic), score, now);
-    const cardIndex = cards.findIndex((item) => item.topic === topic);
-    if (cardIndex >= 0) {
-      cards[cardIndex] = card;
-    } else {
-      cards.push(card);
-    }
-    queueCard(context, card);
-    await recordRecallCard(context, card);
-  }
-
   await context.globalState.update(MASTERY_KEY, mastery);
-  await context.globalState.update(CARD_KEY, cards);
+  if (record.target && options.schedule !== false) {
+    await scheduleReview(context, record.target, record.passed ? "remembered" : "forgot", score, now, record.conceptTags[0]);
+  }
 
   if (record.passed && record.filePath) {
     await markFile(context, {

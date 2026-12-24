@@ -144,6 +144,8 @@ export type GenerateParams = {
   kind?: QuestionKind;
   /** When set, the model chooses the question kind from this list. */
   allowedKinds?: QuestionKind[];
+  /** Questions already asked about this code in the same review. */
+  avoid?: string[];
 };
 
 export type JudgeParams = {
@@ -355,8 +357,13 @@ export function buildGeneratePrompt(
   language: string,
   mode: GradingMode | QuestionKind | "choose",
   allowedKinds?: QuestionKind[],
+  avoid: string[] = [],
 ): string {
   const code = capSnippet(snippet);
+  const alreadyAsked = avoid.length === 0 ? "" : `
+
+These questions were already asked about this snippet. Ask about a different behavior, and do not reveal their answers:
+${avoid.map((question) => "- " + question.replace(/\s+/g, " ").trim().slice(0, 300)).join("\n")}`;
   const sharedRules = `
 Ask one question a student needs in order to show they understand the main behavior of THIS snippet.
 Prefer a concrete question about a realistic case: what a normal call returns, what changes if one visible condition flips, or which part handles an empty or error case that the code actually deals with.
@@ -372,7 +379,7 @@ Rubric authoring (free-text only): ship 1-3 atomic criteria. One critical criter
 - Mark critical only when missing it means they do not understand the asked behavior.
 - No reference leakage and no "must say exactly/verbatim/word for word".
 - Each criterion also has a "hint" shown to the student when they miss it. The hint names where to look and must not state the outcome, return value, or correct behavior. Good hint: "Check the first condition and what the function does when it matches." Bad hint: "The function returns immediately."
-`.trim();
+`.trim() + alreadyAsked;
 
   if (mode === "choose") {
     const kinds = (allowedKinds && allowedKinds.length > 0 ? allowedKinds : ["multiple-choice", "free-text"]).join(", ");
@@ -962,6 +969,7 @@ async function runGenerateOnce(
     params.language,
     choosing ? "choose" : (params.kind ?? params.mode),
     params.allowedKinds,
+    params.avoid,
   );
   const tokenCap = params.kind === "debug" || choosing ? GENERATE_MAX_TOKENS[provider] : Math.min(1024, GENERATE_MAX_TOKENS[provider]);
   const raw = await completeChat(
@@ -1042,7 +1050,7 @@ export function clearQuestionCache(): void {
 
 function questionCacheKey(params: GenerateParams): string {
   return createHash("sha256")
-    .update(`${params.mode}|${params.kind ?? ""}|${(params.allowedKinds ?? []).join(",")}|${params.language}|${params.snippet}`)
+    .update(`${params.mode}|${params.kind ?? ""}|${(params.allowedKinds ?? []).join(",")}|${params.language}|${JSON.stringify(params.avoid ?? [])}|${params.snippet}`)
     .digest("hex");
 }
 

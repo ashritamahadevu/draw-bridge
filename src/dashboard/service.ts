@@ -22,6 +22,7 @@ import {
   type ReviewEvent,
   type SettingsEvent,
 } from "./protocol";
+import type { RecallCard } from "../types";
 import { commitExists, listCommitsSince, readCommit, readGitSnapshot, readHead } from "./git";
 
 const SECRET = "comprehensionGuard.desktopToken";
@@ -35,10 +36,15 @@ const services = new WeakMap<vscode.ExtensionContext, DashboardOutbox>();
 const enabled = () => vscode.workspace.getConfiguration("comprehensionGuard").get<boolean>("desktopSyncEnabled", true);
 const DEFAULT_DESKTOP_ENDPOINT = "http://127.0.0.1:43821";
 
+/** Where the desktop app keeps its port and pairing token. Tests point this away from the real one. */
+function desktopDataDir(): string {
+  return process.env.DRAWBRIDGE_DATA_DIR ?? path.join(os.homedir(), ".drawbridge");
+}
+
 async function desktopPort(): Promise<string> {
   if (process.env.DRAWBRIDGE_PORT) return process.env.DRAWBRIDGE_PORT;
   try {
-    const raw = (await fs.readFile(path.join(os.homedir(), ".drawbridge", "backend-port"), "utf8")).trim();
+    const raw = (await fs.readFile(path.join(desktopDataDir(), "backend-port"), "utf8")).trim();
     if (/^\d+$/.test(raw)) return raw;
   } catch {
     // The backend has not published a port yet.
@@ -46,32 +52,47 @@ async function desktopPort(): Promise<string> {
   return "43821";
 }
 
-export async function tryAutoPairDesktop(context: vscode.ExtensionContext): Promise<"already" | "connected" | "waiting" | "unavailable"> {
-  if (vscode.env.remoteName) return "unavailable";
-  if (enabled() && await context.secrets.get(SECRET)) return "already";
-  const tokenPath = path.join(os.homedir(), ".drawbridge", "pairing-token");
-  let token = "";
+async function dashboardAccepts(endpoint: string, token: string): Promise<boolean> {
   try {
-    token = (await fs.readFile(tokenPath, "utf8")).trim();
-  } catch {
-    return "unavailable";
-  }
-  if (!/^[a-f0-9]{64}$/.test(token)) return "unavailable";
-  const endpoint = localEndpoint("http://127.0.0.1:" + await desktopPort());
-  try {
-    const response = await fetch(endpoint + "/v1/status", {
+    const response = await fetch(localEndpoint(endpoint) + "/v1/status", {
       headers: { Authorization: "Bearer " + token },
+      redirect: "error",
       signal: AbortSignal.timeout(1500),
     });
-    if (!response.ok) return "waiting";
+    return response.ok;
   } catch {
-    return "waiting";
+    return false;
   }
-  await context.secrets.store(SECRET, token);
-  await context.globalState.update(ENDPOINT, endpoint);
-  await vscode.workspace.getConfiguration("comprehensionGuard").update("desktopSyncEnabled", true, vscode.ConfigurationTarget.Global);
+}
+
+async function readPairingToken(): Promise<string> {
+  try {
+    const token = (await fs.readFile(path.join(desktopDataDir(), "pairing-token"), "utf8")).trim();
+    return /^[a-f0-9]{64}$/.test(token) ? token : "";
+  } catch {
+    return "";
+  }
+}
+
+export async function tryAutoPairDesktop(context: vscode.ExtensionContext): Promise<"already" | "connected" | "waiting" | "unavailable"> {
+  if (vscode.env.remoteName) return "unavailable";
+  let storedToken = await context.secrets.get(SECRET);
+  if (!storedToken) {
+    const paired = await readPairingToken();
+    if (paired) {
+      await context.secrets.store(SECRET, paired);
+      storedToken = paired;
+    }
+  }
+  const stored = context.globalState.get<string>(ENDPOINT);
+  const link = await connection(context, true);
+  if (!link) return (storedToken || await readPairingToken()) ? "waiting" : "unavailable";
+  const already = Boolean(storedToken && stored === link.endpoint);
+  if (!already) {
+    await vscode.workspace.getConfiguration("comprehensionGuard").update("desktopSyncEnabled", true, vscode.ConfigurationTarget.Global);
+  }
   await flush(context);
-  return "connected";
+  return already ? "already" : "connected";
 }
 let suppressSettingsPush = false;
 
@@ -83,11 +104,19 @@ function outbox(context: vscode.ExtensionContext): DashboardOutbox {
   }
   return result;
 }
-async function connection(context: vscode.ExtensionContext) {
-  if (!enabled() || vscode.env.remoteName) return null;
+async function connection(context: vscode.ExtensionContext, pairing = false) {
+  if ((!enabled() && !pairing) || vscode.env.remoteName) return null;
   const token = await context.secrets.get(SECRET);
-  const endpoint = context.globalState.get<string>(ENDPOINT);
-  return token && endpoint ? { token, endpoint } : null;
+  if (!token) return null;
+  const stored = context.globalState.get<string>(ENDPOINT);
+  const published = localEndpoint("http://127.0.0.1:" + await desktopPort());
+  const candidates = [...new Set([stored, published].filter((value): value is string => typeof value === "string" && value.length > 0))];
+  for (const endpoint of candidates) {
+    if (!(await dashboardAccepts(endpoint, token))) continue;
+    if (stored !== endpoint) await context.globalState.update(ENDPOINT, endpoint);
+    return { token, endpoint };
+  }
+  return stored ? { token, endpoint: stored } : null;
 }
 async function flush(context: vscode.ExtensionContext): Promise<void> {
   const box = outbox(context);
@@ -250,26 +279,33 @@ export async function recordMastery(
 
 export async function recordRecallCard(
   context: vscode.ExtensionContext,
-  row: {
-    concept: string;
-    topic?: string;
-    ease: number;
-    intervalDays: number;
-    repetitions: number;
-    dueAt: number;
-    stability: number;
-    difficulty: number;
-    lastReview: number;
-  },
+  row: RecallCard,
 ): Promise<void> {
   if (!enabled() || vscode.env.remoteName) return;
+  const { target } = row;
+  // Listed field by field: the card also holds the local folder, which stays on this computer.
   const event: RecallEvent = {
     schemaVersion: 1,
     type: "recall.updated",
-    eventId: "recall-" + createHash("sha256").update(row.topic || row.concept).digest("hex").slice(0, 24),
+    eventId: "recall-" + createHash("sha256").update(target?.cardId ?? (row.topic || row.concept)).digest("hex").slice(0, 24),
     installationId: installationId(context),
     occurredAt: row.lastReview || row.dueAt,
-    ...row,
+    concept: row.concept,
+    ...(row.topic ? { topic: row.topic.slice(0, 200) } : {}),
+    ...(target ? {
+      cardId: target.cardId,
+      filePath: target.filePath,
+      project: { id: createHash("sha256").update(target.projectUri).digest("hex"), name: target.projectName },
+      ...(vscode.env.uriScheme ? { editor: vscode.env.uriScheme } : {}),
+    } : {}),
+    ...(row.retired ? { retired: true } : {}),
+    ease: row.ease,
+    intervalDays: row.intervalDays,
+    repetitions: row.repetitions,
+    dueAt: row.dueAt,
+    stability: row.stability,
+    difficulty: row.difficulty,
+    lastReview: row.lastReview,
   };
   await enqueueDashboard(context, event);
 }
@@ -291,13 +327,15 @@ export async function recordFile(
   if (!enabled() || vscode.env.remoteName) return;
   const relative = projectOf(row.path).relative;
   if (!relative) return;
+  const project = projectOf(row.path);
   const event: FileEvent = {
     schemaVersion: 1,
     type: "file.updated",
-    eventId: "file-" + createHash("sha256").update(relative).digest("hex").slice(0, 24),
+    eventId: "file-" + createHash("sha256").update(project.id + "\0" + relative).digest("hex").slice(0, 24),
     installationId: installationId(context),
     occurredAt: row.updatedAt,
     path: relative,
+    project: { id: project.id, name: project.name },
     concepts: row.concepts,
     topic: row.topic ?? "",
     passed: row.passed,
@@ -316,19 +354,24 @@ export async function recordFileEdges(
   edges: { toPath: string; kind: "call" | "import" }[],
 ): Promise<void> {
   if (!enabled() || vscode.env.remoteName) return;
-  const from = projectOf(fromPath).relative;
+  const owner = projectOf(fromPath);
+  const from = owner.relative;
   if (!from) return;
   const mapped = edges
-    .map((edge) => ({ toPath: projectOf(edge.toPath).relative, kind: edge.kind }))
+    .map((edge) => {
+      const target = projectOf(edge.toPath);
+      return target.id === owner.id ? { toPath: target.relative, kind: edge.kind } : { toPath: null, kind: edge.kind };
+    })
     .filter((edge): edge is { toPath: string; kind: "call" | "import" } => !!edge.toPath && edge.toPath !== from);
   const event: FileEdgesEvent = {
     schemaVersion: 1,
     type: "file.edges",
-    eventId: "edges-" + createHash("sha256").update(from).digest("hex").slice(0, 24),
+    eventId: "edges-" + createHash("sha256").update(owner.id + "\0" + from).digest("hex").slice(0, 24),
     installationId: installationId(context),
     occurredAt: Date.now(),
     fromPath: from,
     edges: mapped,
+    project: { id: owner.id, name: owner.name },
   };
   await enqueueDashboard(context, event);
 }
@@ -521,7 +564,7 @@ export async function pushProviderKey(context: vscode.ExtensionContext, provider
 
 export async function dashboardSetupFinished(): Promise<boolean> {
   try {
-    const raw = await fs.readFile(path.join(os.homedir(), ".drawbridge", "setup.json"), "utf8");
+    const raw = await fs.readFile(path.join(desktopDataDir(), "setup.json"), "utf8");
     const setup = JSON.parse(raw) as { completed?: unknown; skipped?: unknown };
     return setup.completed === true || setup.skipped === true;
   } catch {
@@ -593,6 +636,9 @@ export function registerDashboardSync(context: vscode.ExtensionContext): void {
   void syncCommits(context).catch(() => {});
   const timer = setInterval(() => { retry(); pair(); }, 15000);
   context.subscriptions.push({ dispose: () => clearInterval(timer) });
+  context.subscriptions.push(vscode.window.onDidChangeWindowState((state) => {
+    if (state.focused) retry();
+  }));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
     if (suppressSettingsPush) return;
     const changed = e.affectsConfiguration("comprehensionGuard");
@@ -630,14 +676,16 @@ export function registerDashboardSync(context: vscode.ExtensionContext): void {
       void vscode.window.showInformationMessage(box.connected ? "Desktop dashboard connected." : "Pairing saved. Start the backend; pending checks will retry automatically.");
     } catch (e) { void vscode.window.showErrorMessage("Desktop connection: " + (e instanceof Error ? e.message : "failed")); }
   }));
-  context.subscriptions.push(vscode.commands.registerCommand("comprehensionGuard.desktopStatus", async () => {
+  const reportSync = async () => {
     const box = outbox(context);
     if (enabled()) await flush(context);
     const last = context.globalState.get<number>(LAST_SYNC);
     const quarantined = await box.quarantined();
     const rejected = quarantined.length ? ` Quarantined (${quarantined.length}) in ${path.join(box.directory, "quarantine")}: ${quarantined.slice(0, 5).map(q => q.file + " (" + q.reason + ")").join("; ")}${quarantined.length > 5 ? "; more files in that folder" : ""}.` : "";
     void vscode.window.showInformationMessage(`Desktop sync: ${enabled() ? box.connected ? "connected" : "waiting for desktop" : "off"}. Pending: ${(await box.pending()).length}. Last synced: ${last ? new Date(last).toLocaleString() : "never"}.${box.lastError ? " " + box.lastError : ""}${rejected}`);
-  }));
+  };
+  context.subscriptions.push(vscode.commands.registerCommand("comprehensionGuard.desktopStatus", reportSync));
+  context.subscriptions.push(vscode.commands.registerCommand("comprehensionGuard.syncNow", reportSync));
   retry();
 }
 

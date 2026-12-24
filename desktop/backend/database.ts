@@ -12,12 +12,13 @@ import {
   type CommitCoverage,
   type CommitEvent,
   type DashboardEvent,
+  type RecallEvent,
   type ReviewEvent,
 } from "../../src/dashboard/protocol";
 import type { HomeSummary, ProjectSummary, WeakPoint } from "../../src/dashboard/views";
 import { fileUnderstanding } from "../../src/memory/understanding";
 import { settleRank, weekKey, rankStats, type RankSnapshot, type RankStage } from "../../src/dashboard/rank";
-import type { ConceptMastery, FileKnowledge, RecallCard } from "../../src/types";
+import type { ConceptMastery, FileKnowledge } from "../../src/types";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 /** Docs, lockfiles, and generated paths stay listed but do not decide commit coverage. */
@@ -59,17 +60,17 @@ export class DashboardDatabase {
         last_seen INTEGER NOT NULL, event_json TEXT NOT NULL,
         PRIMARY KEY (installation_id, concept));
       CREATE TABLE IF NOT EXISTS recall_cards (
-        installation_id TEXT NOT NULL, concept TEXT NOT NULL,
+        installation_id TEXT NOT NULL, card_id TEXT NOT NULL, concept TEXT NOT NULL,
         due_at INTEGER NOT NULL, last_review INTEGER NOT NULL, event_json TEXT NOT NULL,
-        PRIMARY KEY (installation_id, concept));
+        PRIMARY KEY (installation_id, card_id));
       CREATE TABLE IF NOT EXISTS file_knowledge (
-        installation_id TEXT NOT NULL, path TEXT NOT NULL,
+        installation_id TEXT NOT NULL, project_id TEXT NOT NULL, path TEXT NOT NULL,
         updated_at INTEGER NOT NULL, event_json TEXT NOT NULL,
-        PRIMARY KEY (installation_id, path));
+        PRIMARY KEY (installation_id, project_id, path));
       CREATE TABLE IF NOT EXISTS file_edges (
-        installation_id TEXT NOT NULL, from_path TEXT NOT NULL,
+        installation_id TEXT NOT NULL, project_id TEXT NOT NULL, from_path TEXT NOT NULL,
         to_path TEXT NOT NULL, kind TEXT NOT NULL, updated_at INTEGER NOT NULL,
-        PRIMARY KEY (installation_id, from_path, to_path, kind));
+        PRIMARY KEY (installation_id, project_id, from_path, to_path, kind));
       CREATE TABLE IF NOT EXISTS profiles (
         installation_id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, event_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS prep_sets (
@@ -87,7 +88,51 @@ export class DashboardDatabase {
         project_id TEXT NOT NULL, commit_sha TEXT NOT NULL, installation_id TEXT NOT NULL,
         occurred_at INTEGER NOT NULL, event_json TEXT NOT NULL,
         PRIMARY KEY (project_id, commit_sha));
-      PRAGMA user_version=5;`);
+      PRAGMA user_version=6;`);
+    this.migrateProjectFiles();
+    this.migrateRecallCards();
+  }
+
+  /** Cards were keyed by concept, so two functions on one concept overwrote each other. */
+  private migrateRecallCards(): void {
+    const columns = this.db.prepare("PRAGMA table_info(recall_cards)").all().map((row) => String(row.name));
+    if (columns.includes("card_id")) return;
+    this.db.exec(`BEGIN;
+      CREATE TABLE recall_cards_v2 (
+        installation_id TEXT NOT NULL, card_id TEXT NOT NULL, concept TEXT NOT NULL,
+        due_at INTEGER NOT NULL, last_review INTEGER NOT NULL, event_json TEXT NOT NULL,
+        PRIMARY KEY (installation_id, card_id));
+      INSERT INTO recall_cards_v2 (installation_id, card_id, concept, due_at, last_review, event_json)
+        SELECT installation_id, COALESCE(json_extract(event_json, '$.cardId'), 'concept:' || concept), concept, due_at, last_review, event_json FROM recall_cards;
+      DROP TABLE recall_cards;
+      ALTER TABLE recall_cards_v2 RENAME TO recall_cards;
+      COMMIT;`);
+  }
+
+  private migrateProjectFiles(): void {
+    const fileCols = this.db.prepare("PRAGMA table_info(file_knowledge)").all().map((row) => String(row.name));
+    if (!fileCols.includes("project_id")) {
+      this.db.exec(`CREATE TABLE file_knowledge_v2 (
+          installation_id TEXT NOT NULL, project_id TEXT NOT NULL, path TEXT NOT NULL,
+          updated_at INTEGER NOT NULL, event_json TEXT NOT NULL,
+          PRIMARY KEY (installation_id, project_id, path));
+        INSERT INTO file_knowledge_v2 (installation_id, project_id, path, updated_at, event_json)
+          SELECT installation_id, COALESCE(json_extract(event_json, '$.project.id'), ''), path, updated_at, event_json
+          FROM file_knowledge;
+        DROP TABLE file_knowledge;
+        ALTER TABLE file_knowledge_v2 RENAME TO file_knowledge;`);
+    }
+    const edgeCols = this.db.prepare("PRAGMA table_info(file_edges)").all().map((row) => String(row.name));
+    if (!edgeCols.includes("project_id")) {
+      this.db.exec(`CREATE TABLE file_edges_v2 (
+          installation_id TEXT NOT NULL, project_id TEXT NOT NULL, from_path TEXT NOT NULL,
+          to_path TEXT NOT NULL, kind TEXT NOT NULL, updated_at INTEGER NOT NULL,
+          PRIMARY KEY (installation_id, project_id, from_path, to_path, kind));
+        INSERT INTO file_edges_v2 (installation_id, project_id, from_path, to_path, kind, updated_at)
+          SELECT installation_id, '', from_path, to_path, kind, updated_at FROM file_edges;
+        DROP TABLE file_edges;
+        ALTER TABLE file_edges_v2 RENAME TO file_edges;`);
+    }
   }
 
   insert(event: DashboardEvent): void {
@@ -96,7 +141,7 @@ export class DashboardDatabase {
     else if (isCommitEvent(event)) this.insertCommit(event);
     else if (isMasteryEvent(event)) this.upsertLatest("concept_mastery", "last_seen", event.lastSeen, event.installationId, event.concept, event);
     else if (isRecallEvent(event)) this.upsertRecall(event);
-    else if (isFileEvent(event)) this.upsertLatest("file_knowledge", "updated_at", event.updatedAt, event.installationId, event.path, event);
+    else if (isFileEvent(event)) this.upsertFile(event);
     else if (isFileEdgesEvent(event)) this.replaceEdges(event);
     else if (isProfileEvent(event)) this.upsertProfile(event);
     else if (isPrepSetEvent(event)) this.insertPrep(event);
@@ -128,18 +173,36 @@ export class DashboardDatabase {
   }
 
   private upsertRecall(event: Extract<DashboardEvent, { type: "recall.updated" }>): void {
-    const old = this.db.prepare("SELECT last_review AS stamp FROM recall_cards WHERE installation_id=? AND concept=?").get(event.installationId, event.concept);
+    const cardId = event.cardId ?? "concept:" + event.concept;
+    const old = this.db.prepare("SELECT last_review AS stamp FROM recall_cards WHERE installation_id=? AND card_id=?").get(event.installationId, cardId);
     if (old && Number(old.stamp) > event.lastReview) return;
-    this.db.prepare(`INSERT INTO recall_cards (installation_id, concept, due_at, last_review, event_json) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(installation_id, concept) DO UPDATE SET due_at=excluded.due_at, last_review=excluded.last_review, event_json=excluded.event_json`)
-      .run(event.installationId, event.concept, event.dueAt, event.lastReview, JSON.stringify(event));
+    this.db.prepare(`INSERT INTO recall_cards (installation_id, card_id, concept, due_at, last_review, event_json) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(installation_id, card_id) DO UPDATE SET concept=excluded.concept, due_at=excluded.due_at, last_review=excluded.last_review, event_json=excluded.event_json`)
+      .run(event.installationId, cardId, event.concept, event.dueAt, event.lastReview, JSON.stringify(event));
+  }
+
+  private upsertFile(event: Extract<DashboardEvent, { type: "file.updated" }>): void {
+    const projectId = event.project?.id ?? "";
+    const old = this.db.prepare("SELECT updated_at AS stamp FROM file_knowledge WHERE installation_id=? AND project_id=? AND path=?")
+      .get(event.installationId, projectId, event.path);
+    if (old && Number(old.stamp) > event.updatedAt) return;
+    this.db.prepare(`INSERT INTO file_knowledge (installation_id, project_id, path, updated_at, event_json) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(installation_id, project_id, path) DO UPDATE SET updated_at=excluded.updated_at, event_json=excluded.event_json`)
+      .run(event.installationId, projectId, event.path, event.updatedAt, JSON.stringify(event));
+    if (projectId) {
+      this.db.prepare("DELETE FROM file_knowledge WHERE installation_id=? AND project_id='' AND path=?").run(event.installationId, event.path);
+    }
   }
 
   private replaceEdges(event: Extract<DashboardEvent, { type: "file.edges" }>): void {
-    this.db.prepare("DELETE FROM file_edges WHERE installation_id=? AND from_path=?").run(event.installationId, event.fromPath);
-    const insert = this.db.prepare("INSERT INTO file_edges VALUES (?, ?, ?, ?, ?)");
+    const projectId = event.project?.id ?? "";
+    this.db.prepare("DELETE FROM file_edges WHERE installation_id=? AND project_id=? AND from_path=?").run(event.installationId, projectId, event.fromPath);
+    if (projectId) {
+      this.db.prepare("DELETE FROM file_edges WHERE installation_id=? AND project_id='' AND from_path=?").run(event.installationId, event.fromPath);
+    }
+    const insert = this.db.prepare("INSERT INTO file_edges VALUES (?, ?, ?, ?, ?, ?)");
     for (const edge of event.edges) {
-      insert.run(event.installationId, event.fromPath, edge.toPath, edge.kind, event.occurredAt);
+      insert.run(event.installationId, projectId, event.fromPath, edge.toPath, edge.kind, event.occurredAt);
     }
   }
 
@@ -283,16 +346,22 @@ export class DashboardDatabase {
   }
 
   mastery(): unknown[] { return this.rows("concept_mastery"); }
-  recall(dueNow?: number): unknown[] {
-    const rows = this.rows("recall_cards") as { dueAt: number }[];
-    return dueNow === undefined ? rows : rows.filter(row => row.dueAt <= dueNow);
+  /** Cards that can be reviewed. Ones with no function, or whose function is gone, stay stored but are left out. */
+  recall(dueNow?: number): RecallEvent[] {
+    const rows = (this.rows("recall_cards") as RecallEvent[]).filter(row => row.cardId && !row.retired);
+    return (dueNow === undefined ? rows : rows.filter(row => row.dueAt <= dueNow)).sort((a, b) => a.dueAt - b.dueAt);
   }
   files(): unknown[] { return this.rows("file_knowledge"); }
-  edges(): { fromPath: string; toPath: string; kind: string }[] {
+  edges(): { fromPath: string; toPath: string; kind: string; projectId: string }[] {
     const scope = this.reviewScope("installation_id");
-    return this.db.prepare(`SELECT from_path, to_path, kind FROM file_edges
+    return this.db.prepare(`SELECT project_id, from_path, to_path, kind FROM file_edges
       WHERE ${scope.sql} ORDER BY from_path, to_path`).all(...scope.args)
-      .map(row => ({ fromPath: String(row.from_path), toPath: String(row.to_path), kind: String(row.kind) }));
+      .map(row => ({
+        projectId: String(row.project_id ?? ""),
+        fromPath: String(row.from_path),
+        toPath: String(row.to_path),
+        kind: String(row.kind),
+      }));
   }
   settings(): unknown | null {
     const scope = this.reviewScope("installation_id");
@@ -351,7 +420,7 @@ export class DashboardDatabase {
   rank(now = Date.now()) {
     const reviews = this.history(10000, 0);
     const mastery = (this.mastery() as { mastery?: number }[]).map((row) => Number(row.mastery)).filter((value) => Number.isFinite(value));
-    const recall = (this.recall() as { lastReview?: number; stability?: number; topic?: string }[]).map((row) => ({
+    const recall = this.recall().map((row) => ({
       lastReview: Number(row.lastReview) || 0,
       stability: Number(row.stability) || 0.1,
       topic: row.topic,
@@ -377,13 +446,68 @@ export class DashboardDatabase {
     return { stage: settled.stage, stats: shown, frozen: !active && !!stored };
   }
 
-  map(now = Date.now()) {
-    const stored = this.files() as (FileKnowledge & { concepts?: string[]; topic?: string })[];
-    const conceptOf = new Map(stored.map((file) => [file.path, file.concepts?.[0] ?? ""]));
-    const topicOf = new Map(stored.map((file) => [file.path, file.topic ?? ""]));
-    const files = fileUnderstanding(stored, this.mastery() as ConceptMastery[], this.recall() as RecallCard[], now)
-      .map((file) => ({ ...file, concept: conceptOf.get(file.path) ?? "", topic: topicOf.get(file.path) ?? "" }));
-    return { files, edges: this.edges() };
+  map(now = Date.now(), projectId?: string) {
+    const stored = this.files() as (FileKnowledge & { concepts?: string[]; topic?: string; project?: { id?: string; name?: string } })[];
+    const inferred = this.projectsByPath();
+    const resolved = stored.map((file) => {
+      const project = file.project?.id
+        ? { id: file.project.id, name: file.project.name || file.project.id }
+        : inferred.get(file.path) ?? { id: "", name: "" };
+      return { ...file, project };
+    }).filter((file, _index, all) => {
+      if (file.project.id) return true;
+      return !all.some((other) => other.path === file.path && other.project.id);
+    });
+    const visible = projectId ? resolved.filter((file) => file.project.id === projectId) : resolved;
+    const conceptOf = new Map(visible.map((file) => [file.project.id + "\0" + file.path, file.concepts?.[0] ?? ""]));
+    const topicOf = new Map(visible.map((file) => [file.project.id + "\0" + file.path, file.topic ?? ""]));
+    // Most overdue first, so a file's first card is the one to review next.
+    const cards = new Map<string, RecallEvent[]>();
+    for (const card of this.recall()) {
+      const key = (card.project?.id ?? "") + "\0" + (card.filePath ?? "");
+      cards.set(key, [...(cards.get(key) ?? []), card]);
+    }
+    const cardsOf = (file: (typeof visible)[number]) => cards.get(file.project.id + "\0" + file.path) ?? [];
+    const files = fileUnderstanding(visible, this.mastery() as ConceptMastery[], cardsOf, now)
+      .map((file, index) => {
+        const source = visible[index];
+        const key = source.project.id + "\0" + file.path;
+        const next = cardsOf(source)[0];
+        return {
+          ...file,
+          ...(next?.cardId ? { review: { cardId: next.cardId, ...(next.editor ? { editor: next.editor } : {}) } } : {}),
+          concept: conceptOf.get(key) ?? "",
+          topic: topicOf.get(key) ?? "",
+          projectId: source.project.id,
+          projectName: source.project.name,
+        };
+      });
+    const known = new Set(files.map((file) => file.projectId + "\0" + file.path));
+    const edges = this.edges().flatMap((edge) => {
+      const owner = edge.projectId || inferred.get(edge.fromPath)?.id || "";
+      if (projectId && owner !== projectId) return [];
+      if (!known.has(owner + "\0" + edge.fromPath) || !known.has(owner + "\0" + edge.toPath)) return [];
+      return [{ fromPath: edge.fromPath, toPath: edge.toPath, kind: edge.kind, projectId: owner }];
+    });
+    return { files, edges, projectId: projectId ?? null };
+  }
+
+  private projectsByPath(): Map<string, { id: string; name: string }> {
+    const scope = this.reviewScope("json_extract(event_json, '$.installationId')");
+    const rows = this.db.prepare(`SELECT json_extract(event_json, '$.filePath') AS path,
+        json_extract(event_json, '$.project.id') AS project_id,
+        json_extract(event_json, '$.project.name') AS project_name,
+        occurred_at
+      FROM review_events WHERE ${scope.sql} AND json_extract(event_json, '$.filePath') IS NOT NULL
+      ORDER BY occurred_at DESC`).all(...scope.args);
+    const found = new Map<string, { id: string; name: string }>();
+    for (const row of rows) {
+      const path = String(row.path ?? "");
+      const id = String(row.project_id ?? "");
+      if (!path || !id || found.has(path)) continue;
+      found.set(path, { id, name: String(row.project_name ?? "") || id });
+    }
+    return found;
   }
 
   private rankSnapshot(): RankSnapshot | null {
@@ -423,7 +547,7 @@ export class DashboardDatabase {
   private reviewScope(expr: string): { sql: string; args: (string | null)[] } {
     const install = this.activeInstall();
     if (install) return { sql: `${expr}=?`, args: [install] };
-    return { sql: `(${expr} IS NULL OR ${expr} NOT LIKE 'demo-%')`, args: [] };
+    return { sql: `(${expr} IS NULL OR (${expr} NOT LIKE 'demo-%' AND ${expr} NOT LIKE 'sample-%'))`, args: [] };
   }
 
   private rows(table: string): unknown[] {

@@ -82,6 +82,13 @@ vscode.window.createWebviewPanel = function (viewType, title) {
       postMessage: async (msg) => {
         if (msg && msg.type === "showFeedback") {
           rec.feedback.push(msg.message);
+          if (msg.passed === true || msg.allowRetry === false) {
+            setTimeout(() => {
+              if (!rec.disposed) {
+                receive.fire({ type: "next_question" });
+              }
+            }, 5);
+          }
         }
         if (msg && msg.type === "showQuestion") {
           const index = rec.questions.length;

@@ -11,7 +11,7 @@ const bridge: DashboardBridge = {
   readRank: () => ipcRenderer.invoke("dashboard:rank"),
   readDue: () => ipcRenderer.invoke("dashboard:due"),
   readGrowth: days => ipcRenderer.invoke("dashboard:growth", days),
-  readMap: () => ipcRenderer.invoke("dashboard:map"),
+  readMap: projectId => ipcRenderer.invoke("dashboard:map", projectId),
   readInterviewPrep: projectId => ipcRenderer.invoke("dashboard:interview-prep", projectId),
   readInterviews: () => ipcRenderer.invoke("dashboard:interviews"),
   readInterview: id => ipcRenderer.invoke("dashboard:interview", id),
@@ -37,7 +37,7 @@ const bridge: DashboardBridge = {
     loadScenario: (name: string) => ipcRenderer.invoke("dashboard:demo-scenario", name),
     readScenario: () => ipcRenderer.invoke("dashboard:demo-scenario-read"),
   } : {}),
-  openRecall: topic => ipcRenderer.invoke("app:open-recall", topic),
+  openRecall: review => ipcRenderer.invoke("app:open-recall", review.cardId, review.editor),
   readUpdateStatus: () => ipcRenderer.invoke("app:update-status"),
   onUpdateStatus: listener => {
     const wrapped = (_event: IpcRendererEvent, status: UpdateStatus) => listener(status);

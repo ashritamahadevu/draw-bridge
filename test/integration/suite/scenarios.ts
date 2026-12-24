@@ -1,13 +1,16 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
-import { AGENT_BEFORE, AGENT_NEW_BODY } from "../manifest";
+import { AGENT_BEFORE, AGENT_NEW_BODY, EXISTING_FILES } from "../manifest";
 import {
   GOOD_ANSWER,
   QUESTION_JSON,
+  EXT_ID,
   Recorder,
   SNIPPET,
+  agentShell,
   agentWrite,
+  antigravityTool,
   backupsContain,
   closeEditorTab,
   closeQuizTab,
@@ -781,7 +784,230 @@ const inboxCrashPhase1: Step = async (ctx) => {
 
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Terminal edits, in files the editor never opened
+
+/** Lets the extension start listening and record the files that already exist. */
+async function shellReady(): Promise<void> {
+  await waitForEndpoint();
+  await sleep(1500);
+}
+
+function append(rel: string, text: string): void {
+  fs.appendFileSync(wsPath(rel), text);
+}
+
+/** Closes the quiz that follows `act` and checks the file went back to `expected`. */
+async function failAndExpect(rec: Recorder, rel: string, expected: string | undefined, act: () => Promise<void>): Promise<void> {
+  const before = panels.length;
+  await act();
+  const panel = await maybeWait(() => panels.length > before && panels[panels.length - 1], 12_000);
+  if (!rec.check(!!panel, "the edit raises a quiz", panel ? "quiz opened" : "no quiz") || !panel) {
+    rec.note(rel + " on disk: " + short(readDisk(rel)));
+    return;
+  }
+  await closeQuizTab(panel);
+  await maybeWait(() => readDisk(rel) === expected, 5000);
+  const disk = readDisk(rel);
+  rec.check(disk === expected, "a closed quiz puts the file back as it was", disk === "" ? "FILE IS EMPTY" : short(disk));
+  noteUnhandled(rec);
+}
+
+const shellUnopenedFileFail: Step = async ({ rec }) => {
+  await shellReady();
+  const rel = "src/legacy.mjs";
+  await failAndExpect(rec, rel, EXISTING_FILES[rel], () => agentShell("claude", () => append(rel, SNIPPET)));
+};
+
+const shellNewFileFail: Step = async ({ rec }) => {
+  await shellReady();
+  const rel = "src/created.js";
+  await failAndExpect(rec, rel, undefined, () => agentShell("claude", () => append(rel, SNIPPET)));
+};
+
+const shellMoveFile: Step = async ({ rec }) => {
+  await shellReady();
+  const before = panels.length;
+  await agentShell("claude", () => fs.renameSync(wsPath("src/legacy.mjs"), wsPath("src/moved.mjs")));
+  const panel = await maybeWait(() => panels.length > before && panels[panels.length - 1], 5000);
+  rec.check(!panel, "moving a file does not raise a quiz", panel ? "quiz opened" : "no quiz");
+  rec.check(readDisk("src/moved.mjs") === EXISTING_FILES["src/legacy.mjs"], "the moved file keeps its text", short(readDisk("src/moved.mjs")));
+};
+
+const shellLongCommand: Step = async ({ rec }) => {
+  await shellReady();
+  const rel = "src/seeded.js";
+  await failAndExpect(rec, rel, EXISTING_FILES[rel], () =>
+    agentShell("claude", async () => {
+      await sleep(11_000);
+      append(rel, SNIPPET);
+      // The command keeps going for a moment, so the watcher reports before the after-hook does.
+      await sleep(1500);
+    }),
+  );
+};
+
+const shellWriteDuringQuiz: Step = async ({ rec }) => {
+  await shellReady();
+  await useLlm();
+  await agentShell("claude", () => append("src/seeded.js", SNIPPET));
+  const first = await waitForPanel(0, 12_000);
+  await agentShell("claude", () => append("src/second.js", SNIPPET.replace("summarize", "second")));
+  await sleep(1500);
+  await failAndExpect(rec, "src/second.js", EXISTING_FILES["src/second.js"], () => closeQuizTab(first));
+};
+
+const cursorShellEdit: Step = async ({ rec }) => {
+  await shellReady();
+  const rel = "src/seeded.js";
+  await failAndExpect(rec, rel, EXISTING_FILES[rel], () => agentShell("cursor", () => append(rel, SNIPPET)));
+};
+
+const antigravityShellEdit: Step = async ({ rec }) => {
+  await shellReady();
+  const rel = "src/seeded.js";
+  await failAndExpect(rec, rel, EXISTING_FILES[rel], () => agentShell("antigravity", () => append(rel, SNIPPET)));
+};
+
+const antigravityEditFile: Step = async ({ rec }) => {
+  await shellReady();
+  const rel = "src/seeded.js";
+  const target = EXISTING_FILES[rel];
+  await failAndExpect(rec, rel, target, () =>
+    antigravityTool("edit_file", { Path: wsPath(rel), Target: target, Replacement: target + SNIPPET }, async () => {
+      append(rel, SNIPPET);
+      await sleep(600);
+    }),
+  );
+};
+
+const antigravityWriteFile: Step = async ({ rec }) => {
+  await shellReady();
+  const rel = "src/created.js";
+  await failAndExpect(rec, rel, undefined, () =>
+    antigravityTool("write_file", { Path: wsPath(rel), Content: SNIPPET }, async () => {
+      append(rel, SNIPPET);
+      await sleep(600);
+    }),
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Spaced review
+
+const reviewLog: string[] = [];
+
+/** Runs before the extension starts, because the startup prompt appears as it activates. */
+let extensionState: vscode.Memento | undefined;
+const savedStateFile = (): string => path.join(process.env.CG_ROOT ?? "", "extension-state.json");
+
+/**
+ * VS Code keeps extension storage in memory while it runs tests, so a second launch would
+ * start empty. This copies globalState between launches the way VS Code does on disk.
+ */
+function carryExtensionState(phase: number): void {
+  const ext = vscode.extensions.getExtension(EXT_ID)!;
+  // extensionUri has the lower-case drive letter that VS Code loads the file with.
+  const main = require.resolve(path.join(ext.extensionUri.fsPath, ext.packageJSON.main as string));
+  const real = require(main) as { activate(context: vscode.ExtensionContext): unknown };
+  require.cache[main]!.exports = {
+    ...real,
+    activate: async (context: vscode.ExtensionContext) => {
+      extensionState = context.globalState;
+      if (phase === 2 && context.globalState.keys().length === 0) {
+        const saved = JSON.parse(fs.readFileSync(savedStateFile(), "utf8")) as Record<string, unknown>;
+        for (const [key, value] of Object.entries(saved)) {
+          await context.globalState.update(key, value);
+        }
+      }
+      return real.activate(context);
+    },
+  };
+}
+
+function setUpReview(phase: number): void {
+  carryExtensionState(phase);
+  if (phase !== 2) {
+    return;
+  }
+  const realNow = Date.now.bind(Date);
+  Date.now = () => realNow() + 2 * 86_400_000;
+  const win = vscode.window as unknown as Record<string, unknown>;
+  win.showInformationMessage = async (message: string, ...items: unknown[]) => {
+    reviewLog.push("prompt: " + message);
+    return items.includes("Review") ? "Review" : undefined;
+  };
+  const decorate = vscode.window.createTextEditorDecorationType.bind(vscode.window);
+  win.createTextEditorDecorationType = (options: vscode.DecorationRenderOptions) => {
+    const type = decorate(options);
+    reviewLog.push("highlighted");
+    return { key: type.key, dispose: () => { reviewLog.push("cleared"); type.dispose(); } };
+  };
+  let asked = 0;
+  llm.question = (prompt) => {
+    reviewLog.push(prompt.includes(AGENT_MARKER) ? "asked with code" : "asked without code");
+    asked += 1;
+    const shared = { question: "Review question " + asked + "?", referenceAnswer: "x", criteria: [], conceptTags: ["control-flow"], flagged: false };
+    return JSON.stringify(prompt.includes("ONE ordering question")
+      ? { ...shared, kind: "ordering", items: ["start at zero", "add each price", "round"], correctOrder: [0, 1, 2] }
+      : { ...shared, kind: "multiple-choice", options: ["0", "the total", "null"], correctIndex: 1 });
+  };
+}
+
+const reviewPhase1: Step = async ({ rec }) => {
+  await useLlm();
+  const panel = await startAgent("src/agent.js", false);
+  submit(panel, GOOD_ANSWER);
+  const state = extensionState;
+  const cards = await maybeWait(() => {
+    const saved = state?.get<unknown[]>("comprehensionGuard.recallCards") ?? [];
+    return saved.length > 0 && saved;
+  }, 15_000);
+  rec.check(!!cards, "passing the check schedules a review", cards ? cards.length + " card" : "no card; panel messages: " + JSON.stringify(panel.posted).slice(0, 200));
+  // The card is saved just before the held-back code is written into the file.
+  const kept = await maybeWait(() => panel.disposed && has(readDisk("src/agent.js"), AGENT_MARKER), 10_000);
+  // VS Code can undo a save shortly after it lands. The extension puts it back within a second.
+  await sleep(2000);
+  rec.check((state?.get<unknown[]>("comprehensionGuard.recallCards") ?? []).length > 0, "the card is still saved two seconds later", state?.keys().join(", ") ?? "");
+  rec.check(!!kept, "passing the check keeps the code", short(readDisk("src/agent.js")));
+  fs.writeFileSync(savedStateFile(), JSON.stringify(Object.fromEntries((state?.keys() ?? []).map((key) => [key, state?.get(key)]))));
+};
+
+const reviewPhase2: Step = async ({ rec }) => {
+  const panel = await maybeWait(() => panels[0], 20_000);
+  const prompt = reviewLog.find((line) => line.startsWith("prompt: Review "));
+  rec.check(prompt?.startsWith("prompt: Review total in agent.js?") === true, "the prompt names the function and its file", prompt ?? "no prompt");
+  if (!panel) {
+    rec.check(false, "accepting the prompt opens a review", "no quiz; " + JSON.stringify(reviewLog));
+    return;
+  }
+  const editor = vscode.window.visibleTextEditors.find((item) => item.document.uri.fsPath.endsWith("agent.js"));
+  rec.check(!!editor, "the file is open beside the quiz", editor ? "column " + editor.viewColumn + ", quiz column " + panel.panel.viewColumn : "not visible");
+  rec.check(!!editor?.visibleRanges.some((range) => range.start.line <= 0 && range.end.line >= 8), "the function is in view", JSON.stringify(editor?.visibleRanges));
+  rec.check(reviewLog.includes("highlighted") && !reviewLog.includes("cleared"), "the function is highlighted during the review", JSON.stringify(reviewLog));
+  rec.check(reviewLog.includes("asked with code") && !reviewLog.includes("asked without code"), "the question is written from the real code", JSON.stringify(reviewLog));
+  let answered = 0;
+  await maybeWait(() => {
+    const questions = panel.posted.filter((message) => message.type === "showQuestion") as { kind?: string }[];
+    if (questions.length > answered) {
+      answered += 1;
+      send(panel, questions[answered - 1].kind === "ordering" ? { type: "submit", order: [0, 1, 2] } : { type: "submit", selectedIndex: 1 });
+    }
+    return panel.disposed;
+  }, 20_000);
+  rec.check(panel.disposed && answered >= 1 && answered <= 3, "the review ends by itself after a few questions", answered + " answered, closed=" + panel.disposed);
+  await sleep(300);
+  rec.check(reviewLog.at(-1) === "cleared", "the highlight is removed at the end", reviewLog.at(-1) ?? "");
+  rec.check(readDisk("src/agent.js") === AGENT_NEW_BODY, "the review does not change the file", short(readDisk("src/agent.js")));
+};
+
+export const SCENARIO_SETUP: Record<string, (phase: number) => void> = {
+  "review-two-days-later": setUpReview,
+};
+
 export const SCENARIO_IMPLS: Record<string, Step[]> = {
+  "review-two-days-later": [reviewPhase1, reviewPhase2],
+
   "paste-close-mid-question": [pasteCloseMidQuestion],
   "paste-close-mid-grading-pass": [pasteCloseMidGrading("pass")],
   "paste-close-mid-grading-fail": [pasteCloseMidGrading("fail")],
@@ -822,6 +1048,16 @@ export const SCENARIO_IMPLS: Record<string, Step[]> = {
   "agent-reload-window": [(ctx) => agentPhase1(ctx, "reload"), agentAfterRestart],
   "agent-crash": [(ctx) => agentPhase1(ctx, "crash"), agentAfterRestart],
   "agent-inbox-replay-crash": [inboxCrashPhase1, agentAfterRestart],
+
+  "shell-unopened-file-fail": [shellUnopenedFileFail],
+  "shell-new-file-fail": [shellNewFileFail],
+  "shell-move-file": [shellMoveFile],
+  "shell-long-command": [shellLongCommand],
+  "shell-write-during-quiz": [shellWriteDuringQuiz],
+  "cursor-shell-edit": [cursorShellEdit],
+  "antigravity-shell-edit": [antigravityShellEdit],
+  "antigravity-edit-file": [antigravityEditFile],
+  "antigravity-write-file": [antigravityWriteFile],
 };
 
 // Silence unused-import lint for helpers kept for future scenarios.

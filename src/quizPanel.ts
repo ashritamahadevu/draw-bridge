@@ -13,6 +13,8 @@ export type QuizAction =
 
 export type QuizView = {
   showQuestion(question: GeneratedQuestion, progress?: { index: number; total: number }, eliminated?: number[]): void;
+  /** Shown while the model writes another question. */
+  showWriting(): void;
   showFeedback(opts: {
     message: string;
     missed?: { text: string; evidence?: string }[];
@@ -23,6 +25,8 @@ export type QuizView = {
     passed?: boolean;
     /** Whether to show the "Next Question" button. Defaults to true. */
     allowNextQuestion?: boolean;
+    /** Whether the incorrect screen can return to the same question. Defaults to true. */
+    allowRetry?: boolean;
   }): void;
   waitForSubmit(): Promise<QuizAction>;
   /** Bypass or close that arrived while grading was in flight. Leaves submits queued. */
@@ -140,18 +144,36 @@ function getWebviewHtml(
 
     .q-meta {
       display: flex;
+      flex-wrap: nowrap;
       justify-content: space-between;
       align-items: center;
+      gap: 12px;
+      min-width: 0;
       margin-bottom: 12px;
       animation: q2-meta-enter 320ms ease-out both;
     }
     .q-label {
+      flex: 0 0 auto;
       font-weight: 600;
       font-size: 1em;
       letter-spacing: 0.02em;
       color: #74ab7b;
+      white-space: nowrap;
     }
-    .progress-dots { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .progress-dots {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .progress-dots-track {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 10px;
+      align-items: center;
+      width: max-content;
+      transition: transform 280ms ease;
+    }
+    .progress-dots-track img { flex: 0 0 auto; }
 
     /* Goblin / explain button */
     .goblin-area {
@@ -1082,17 +1104,48 @@ function getWebviewHtml(
   }
 
   /* ── Progress dots ────────────────────────────────────────────────────── */
+  var DOT_SIZE = 22;
+  var DOT_GAP = 10;
+  function slideDots(at, count) {
+    var track = progressEl.querySelector(".progress-dots-track");
+    if (!track) return;
+    var slot = DOT_SIZE + DOT_GAP;
+    var width = progressEl.clientWidth;
+    if (width < DOT_SIZE) {
+      track.style.transform = "translateX(0)";
+      return;
+    }
+    var visible = Math.max(1, Math.floor((width + DOT_GAP) / slot));
+    var start = at - 1;
+    if (start + visible > count) start = Math.max(0, count - visible);
+    track.style.transform = "translateX(" + (-start * slot) + "px)";
+  }
   function renderDots(current, total) {
-    progressEl.innerHTML = "";
     var count = Math.max(1, total || 1);
     var at = Math.min(Math.max(1, current || 1), count);
-    for (var i = 1; i <= count; i++) {
-      var img = document.createElement("img");
-      img.src = i < at ? URI_DOT1 : i === at ? URI_DOT2A : URI_DOT_EMPTY;
-      img.width = 22; img.height = 22;
-      img.setAttribute("aria-hidden", "true");
-      progressEl.appendChild(img);
+    var track = progressEl.querySelector(".progress-dots-track");
+    if (!track || track.childElementCount !== count) {
+      progressEl.innerHTML = "";
+      track = document.createElement("div");
+      track.className = "progress-dots-track";
+      for (var i = 1; i <= count; i++) {
+        var img = document.createElement("img");
+        img.width = DOT_SIZE; img.height = DOT_SIZE;
+        img.setAttribute("aria-hidden", "true");
+        track.appendChild(img);
+      }
+      progressEl.appendChild(track);
     }
+    for (var j = 0; j < count; j++) {
+      var n = j + 1;
+      track.children[j].src = n < at ? URI_DOT1 : n === at ? URI_DOT2A : URI_DOT_EMPTY;
+    }
+    slideDots(at, count);
+  }
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(function () {
+      slideDots(questionNum, questionTotal);
+    }).observe(progressEl);
   }
 
   /* ── Goblin image swap with crossfade ─────────────────────────────────── */
@@ -1191,7 +1244,7 @@ function getWebviewHtml(
   /* ── Show feedback ────────────────────────────────────────────────────
    *
    *  explained === true → explanation screen
-   *  passed === true    → correct result screen (extension auto-closes)
+   *  passed === true    → correct result screen, dismissed by a click
    *  passed === false   → incorrect result screen
    *  else               → inline validation on question screen
    * ──────────────────────────────────────────────────────────────────── */
@@ -1224,11 +1277,7 @@ function getWebviewHtml(
     /* Correct result screen */
     if (payload.passed === true) {
       bubbleCorrectText.textContent = payload.message || "";
-      if (payload.allowNextQuestion) {
-        resultContinueBtn.classList.remove("hidden");
-      } else {
-        resultContinueBtn.classList.add("hidden");
-      }
+      resultContinueBtn.classList.remove("hidden");
       retriggerAnimation(document.getElementById("goblin-correct-img"), "correct-reveal");
       validationMsgEl.textContent = "";
       showScreen("screen-result-correct");
@@ -1259,6 +1308,11 @@ function getWebviewHtml(
         bubbleCorrectOpt.classList.remove("hidden");
       } else {
         bubbleCorrectOpt.classList.add("hidden");
+      }
+      if (payload.allowRetry === false) {
+        tryAgainBtn.classList.add("hidden");
+      } else {
+        tryAgainBtn.classList.remove("hidden");
       }
       if (payload.allowNextQuestion) {
         resultNextQBtn.classList.remove("hidden");
@@ -1496,6 +1550,10 @@ function getWebviewHtml(
     if (!msg || !msg.type) return;
     if (msg.type === "showQuestion") {
       renderQuestion(msg);
+    } else if (msg.type === "writing") {
+      showScreen("screen-loading");
+      var writingCaption = document.getElementById("loading-caption");
+      if (writingCaption) writingCaption.textContent = "Writing a question…";
     } else if (msg.type === "grading") {
       if (submitBtn) submitBtn.disabled = true;
       validationMsgEl.textContent = "Grading your answer…";
@@ -1712,6 +1770,10 @@ export function createQuizPanel(
       });
     },
 
+    showWriting(): void {
+      post({ type: "writing" });
+    },
+
     showFeedback(opts: {
       message: string;
       missed?: { text: string; evidence?: string }[];
@@ -1720,6 +1782,7 @@ export function createQuizPanel(
       explained?: boolean;
       passed?: boolean;
       allowNextQuestion?: boolean;
+      allowRetry?: boolean;
     }): void {
       if (disposed) return;
       post({
@@ -1731,6 +1794,7 @@ export function createQuizPanel(
         explained: opts.explained === true,
         passed: opts.passed,
         allowNextQuestion: opts.allowNextQuestion !== false,
+        allowRetry: opts.allowRetry !== false,
       });
     },
 

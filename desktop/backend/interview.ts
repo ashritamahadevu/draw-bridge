@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { isCliProvider, runCliPrompt } from "../../src/cliRunner";
-import type { FileEvent, MasteryEvent, ProfileEvent, RecallEvent, ReviewEvent, SettingsEvent } from "../../src/dashboard/protocol";
+import type { FileEvent, MasteryEvent, ProfileEvent, ReviewEvent, SettingsEvent } from "../../src/dashboard/protocol";
 import { searchProject } from "../../src/memory/codeIndex";
 import type { Provider } from "../../src/types";
 import type { DashboardDatabase } from "./database";
@@ -194,7 +194,8 @@ function buildBrief(db: DashboardDatabase, projectId: string, company: string, r
   if (!project) return null;
   const reviews = db.history(500, 0, projectId);
   const paths = new Set(reviews.map((review) => review.filePath).filter((file): file is string => !!file));
-  const known = (db.files() as FileEvent[]).filter((file) => paths.size === 0 || paths.has(file.path));
+  const known = (db.files() as FileEvent[]).filter((file) =>
+    (!file.project || file.project.id === projectId) && (paths.size === 0 || paths.has(file.path)));
   const files = known.slice(0, 12).map((file) => ({
     path: file.path, core: file.core === true, aiWritten: file.aiWritten === true,
     concepts: file.concepts.slice(0, 6), topic: file.topic || "",
@@ -245,7 +246,7 @@ function rankFile(file: InterviewPrep["files"][number], weak: Set<string>): numb
   return (file.aiWritten ? 2 : 0) + (file.core ? 1 : 0) + (file.concepts.some((concept) => weak.has(concept)) ? 3 : 0);
 }
 
-function topicPool(db: DashboardDatabase, brief: Brief): TopicItem[] {
+function topicPool(db: DashboardDatabase, brief: Brief, projectId: string): TopicItem[] {
   const mastery = new Map((db.mastery() as MasteryEvent[]).map((row) => [row.concept, row.mastery]));
   const scores = [...mastery.values()];
   const median = scores.length ? [...scores].sort((a, b) => a - b)[Math.floor(scores.length / 2)] : 1;
@@ -258,8 +259,13 @@ function topicPool(db: DashboardDatabase, brief: Brief): TopicItem[] {
     items.push({ topic, concept, file, due, weak: (mastery.get(concept) ?? 1) <= median || brief.focus.some((item) => item.concept === concept) });
   };
   const now = Date.now();
-  for (const card of db.recall() as RecallEvent[]) add(card.topic || "", card.concept, brief.files.find((file) => file.topic === card.topic)?.path ?? "", card.dueAt <= now);
-  for (const file of brief.files) add(file.topic, file.concepts[0] || "", file.path, false);
+  for (const card of db.recall()) {
+    if (card.project && card.project.id !== projectId) continue;
+    add(card.topic || "", card.concept, card.filePath ?? brief.files.find((file) => file.topic === card.topic)?.path ?? "", card.dueAt <= now);
+  }
+  // The file's own topic is usually the last function checked in it, which its card already covers.
+  const covered = new Set(items.map((item) => item.file + "\0" + item.concept));
+  for (const file of brief.files) if (!covered.has(file.path + "\0" + (file.concepts[0] || ""))) add(file.topic, file.concepts[0] || "", file.path, false);
   const focus = brief.focusText.trim().toLowerCase();
   if (!focus) return items;
   const byTopic = items.filter((item) => item.topic.toLowerCase().includes(focus) || focus.includes(item.topic.toLowerCase()));
@@ -523,10 +529,10 @@ async function writeQuestion(stage: Stage, brief: Brief, keyDir: string, setting
   return excerpts;
 }
 
-function nextStage(db: DashboardDatabase, brief: Brief, minutes: 10 | 20 | 30, index: number, asked: Asked[], kind: InterviewKind, namedFile: boolean): Stage | null {
+function nextStage(db: DashboardDatabase, brief: Brief, projectId: string, minutes: 10 | 20 | 30, index: number, asked: Asked[], kind: InterviewKind, namedFile: boolean): Stage | null {
   const spec = PLAN[minutes][index];
   if (!spec) return null;
-  const pick = spec.id === "pitch" || kind === "behavioral" ? null : pickTopic(topicPool(db, brief), asked, index);
+  const pick = spec.id === "pitch" || kind === "behavioral" ? null : pickTopic(topicPool(db, brief, projectId), asked, index);
   return blankStage(spec, brief, pick, kind, namedFile);
 }
 
@@ -555,8 +561,10 @@ function openMiss(keyDir: string, projectId: string): ProbeMiss | null {
   return readMisses(keyDir).find((item) => item.projectId === projectId) ?? null;
 }
 
-function fileForTopic(brief: Brief, topic: string): string {
-  return brief.files.find((file) => file.topic === topic)?.path || brief.files[0]?.path || "";
+function fileForTopic(db: DashboardDatabase, projectId: string, brief: Brief, topic: string): string {
+  return brief.files.find((file) => file.topic === topic)?.path
+    || db.recall().find((card) => card.topic === topic && card.project?.id === projectId)?.filePath
+    || brief.files[0]?.path || "";
 }
 
 function writePrepBrief(keyDir: string, session: Session): void {
@@ -609,11 +617,11 @@ export async function interviewStart(db: DashboardDatabase, keyDir: string, body
   if (typeof input?.projectId !== "string" || !minutes) return { status: 400, body: { error: "Choose a project and a 10, 20, or 30 minute session." } };
   const brief = buildBrief(db, input.projectId, company, role, focusText, concepts);
   if (!brief) return { status: 404, body: { error: "That project has no saved checks yet." } };
-  const first = nextStage(db, brief, minutes, 0, [], kind, false);
+  const first = nextStage(db, brief, input.projectId, minutes, 0, [], kind, false);
   if (!first) return { status: 500, body: { error: "Could not start the interview." } };
   const waiting = openMiss(keyDir, input.projectId);
   if (waiting) {
-    first.turns[0].question = probeQuestion(waiting.probe, fileForTopic(brief, waiting.topic), waiting.topic);
+    first.turns[0].question = probeQuestion(waiting.probe, fileForTopic(db, input.projectId, brief, waiting.topic), waiting.topic);
     first.lookFor = "The probe missed last time: " + waiting.probe + ".";
   }
   const settings = db.settings() as SettingsEvent | null;
@@ -649,7 +657,7 @@ export async function interviewAnswer(db: DashboardDatabase, keyDir: string, id:
   const covered = stage.turns.map((turn) => turn.answer ?? "").filter(Boolean).join("\n");
   const probe = missingProbe(covered, files, kind);
   if (!expired && asked < session.maxFollowUps && (needsFollowUp(answer, asked, session.maxFollowUps) || probe)) {
-    const file = fileForTopic(session.brief, stage.topic);
+    const file = fileForTopic(db, session.projectId, session.brief, stage.topic);
     stage.turns.push({ question: probeQuestion(probe ?? "ownership", file, stage.topic), answer: null });
     save(db, session);
     writePrepBrief(keyDir, session);
@@ -660,7 +668,7 @@ export async function interviewAnswer(db: DashboardDatabase, keyDir: string, id:
   if (!session.asked) session.asked = [];
   if (stage.topic) session.asked.push({ topic: stage.topic, concept: stage.concepts[0] || "" });
   const namedFile = mentionedFiles(sessionAnswers(session), files).length > 0;
-  const following = !expired ? nextStage(db, session.brief, session.minutes, session.stageIndex + 1, session.asked, kind, namedFile) : null;
+  const following = !expired ? nextStage(db, session.brief, session.projectId, session.minutes, session.stageIndex + 1, session.asked, kind, namedFile) : null;
   if (following) {
     await writeQuestion(following, session.brief, keyDir, db.settings() as SettingsEvent | null, keyDir, session.projectId);
     session.stages.push(following);

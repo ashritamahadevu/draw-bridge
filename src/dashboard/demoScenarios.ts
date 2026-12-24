@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DashboardEvent } from "./protocol";
 
 export const demoScenarios = ["fresh", "steady", "decay", "strong", "struggling"] as const;
@@ -75,10 +76,11 @@ export function demoEvents(name: DemoScenario, now = Date.now()): DashboardEvent
   }
   const reviewed = name === "decay" ? now - 6 * day : name === "struggling" ? now - 12 * day : now - day;
   const dueAt = name === "decay" || name === "struggling" ? now - day : now + 6 * day;
-  for (const [, concept, topic] of files.slice(0, name === "fresh" ? 0 : name === "strong" ? 1 : 4)) {
+  for (const [file, concept, topic] of files.slice(0, name === "fresh" ? 0 : name === "strong" ? 1 : 4)) {
     events.push({
       schemaVersion: 1, type: "recall.updated", eventId: id + "-c-" + topic, installationId: id, occurredAt: reviewed,
-      concept, topic, ease: 2.4, intervalDays: name === "decay" ? 1 : 8, repetitions: 3,
+      concept, topic: topic.replace("()", ""), cardId: createHash("sha256").update(id + file + topic).digest("hex").slice(0, 32),
+      filePath: file, project, ease: 2.4, intervalDays: name === "decay" ? 1 : 8, repetitions: 3,
       dueAt, stability: name === "decay" || name === "struggling" ? 8 : 24, difficulty: 4, lastReview: reviewed,
     });
   }
@@ -87,14 +89,14 @@ export function demoEvents(name: DemoScenario, now = Date.now()): DashboardEvent
     events.push({
       schemaVersion: 1, type: "file.updated", eventId: id + "-f-" + file, installationId: id, occurredAt: now,
       path: file, concepts: [concept], topic, passed: true, aiWritten: true, core: true,
-      complexity: 3, centrality: 0.4, updatedAt: now,
+      complexity: 3, centrality: 0.4, updatedAt: now, project,
     });
   }
   for (const [fromPath, list] of Object.entries(edges)) {
     if (name === "fresh") continue;
     events.push({
       schemaVersion: 1, type: "file.edges", eventId: id + "-e-" + fromPath, installationId: id, occurredAt: now,
-      fromPath, edges: list.map(([toPath, kind]) => ({ toPath, kind })),
+      fromPath, edges: list.map(([toPath, kind]) => ({ toPath, kind })), project,
     });
   }
   events.push({

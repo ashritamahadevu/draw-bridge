@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import BrandLogo from "../components/BrandLogo";
 import Toolbar from "../components/Toolbar";
-import type { DueCard, MapEdge, MapFile, MapPage } from "../../electron/contract";
+import type { DueCard, MapEdge, MapFile, MapPage, ProjectSummary, ReviewLink } from "../../electron/contract";
 
 type Filter = "all" | "review" | "strong";
 
-const empty: MapPage = { files: [], edges: [] };
+const empty: MapPage = { files: [], edges: [], projectId: null };
 
 function nameOf(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
+}
+
+function fileKey(file: Pick<MapFile, "path" | "projectId">): string {
+  return (file.projectId ?? "") + "\0" + file.path;
 }
 
 function statusLabel(file: MapFile): string {
@@ -21,23 +25,26 @@ function statusLabel(file: MapFile): string {
 function arrange(files: MapFile[], edges: MapEdge[]) {
   const links = new Map<string, number>();
   for (const edge of edges) {
-    links.set(edge.fromPath, (links.get(edge.fromPath) ?? 0) + 1);
-    links.set(edge.toPath, (links.get(edge.toPath) ?? 0) + 1);
+    const from = (edge.projectId ?? "") + "\0" + edge.fromPath;
+    const to = (edge.projectId ?? "") + "\0" + edge.toPath;
+    links.set(from, (links.get(from) ?? 0) + 1);
+    links.set(to, (links.get(to) ?? 0) + 1);
   }
-  const hub = [...files].sort((a, b) => (links.get(b.path) ?? 0) - (links.get(a.path) ?? 0))[0];
-  const rest = files.filter((file) => file.path !== hub?.path);
+  const hub = [...files].sort((a, b) => (links.get(fileKey(b)) ?? 0) - (links.get(fileKey(a)) ?? 0))[0];
+  const rest = files.filter((file) => fileKey(file) !== (hub ? fileKey(hub) : ""));
   const placed = new Map<string, { x: number; y: number }>();
   const cx = 360;
   const cy = 300;
-  if (hub) placed.set(hub.path, { x: cx, y: cy });
+  if (hub) placed.set(fileKey(hub), { x: cx, y: cy });
   rest.forEach((file, index) => {
     const turn = rest.length <= 1 ? 0 : (index / rest.length) * Math.PI * 2 - Math.PI / 2;
     const neighbor = edges.some((edge) =>
-      (edge.fromPath === file.path && edge.toPath === hub?.path) ||
-      (edge.toPath === file.path && edge.fromPath === hub?.path));
+      (edge.projectId ?? "") === (file.projectId ?? "") && (hub?.projectId ?? "") === (file.projectId ?? "") && (
+        (edge.fromPath === file.path && edge.toPath === hub?.path) ||
+        (edge.toPath === file.path && edge.fromPath === hub?.path)));
     const ring = neighbor ? 168 : 248;
     const squash = 0.82;
-    placed.set(file.path, {
+    placed.set(fileKey(file), {
       x: cx + Math.cos(turn) * ring,
       y: cy + Math.sin(turn) * ring * squash,
     });
@@ -74,25 +81,60 @@ const hubDots = (() => {
   return dots;
 })();
 
-export default function MapAllScreen() {
+type Project = Pick<ProjectSummary, "id" | "name">;
+
+export default function MapAllScreen({ project, onProjectChange }: {
+  project: Project | null; onProjectChange: (project: Project | null) => void;
+}) {
   const [page, setPage] = useState<MapPage>(empty);
   const [filter, setFilter] = useState<Filter>("all");
   const [selected, setSelected] = useState<string | null>(null);
   const [due, setDue] = useState<DueCard[]>([]);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [showAll, setShowAll] = useState(false);
   const [error, setError] = useState("");
+  const projectId = showAll ? undefined : project?.id;
 
   useEffect(() => {
     let active = true;
     void (async () => {
       try {
         if (!window.drawbridge) throw new Error("Open the desktop app to load the map.");
+        const [list, allMap] = await Promise.all([window.drawbridge.readProjects(), window.drawbridge.readMap()]);
+        if (!active) return;
+        const rows = list.ok ? list.data.projects : [];
+        const mapped = new Map<string, string>();
+        if (allMap.ok) {
+          for (const file of allMap.data.files) {
+            if (file.projectId) mapped.set(file.projectId, file.projectName || file.projectId);
+          }
+        }
+        const visible = rows.filter((item) => mapped.has(item.id));
+        for (const [id, name] of mapped) {
+          if (!visible.some((item) => item.id === id)) visible.push({ id, name, lastActivityAt: 0, totalChecks: 0, scoredChecks: 0, unscoredChecks: 0, averageScoreOutOfFive: null });
+        }
+        setProjects(visible);
+        if (!showAll && !project && visible[0]) onProjectChange({ id: visible[0].id, name: visible[0].name });
+      } catch {
+        if (active) setProjects([]);
+      }
+    })();
+    return () => { active = false; };
+  }, [onProjectChange, project, showAll]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        if (!window.drawbridge) throw new Error("Open the desktop app to load the map.");
+        if (!showAll && !projectId) return;
         const [result, dueResult] = await Promise.all([
-          window.drawbridge.readMap(), window.drawbridge.readDue(),
+          window.drawbridge.readMap(projectId), window.drawbridge.readDue(),
         ]);
         if (!active) return;
         if (!result.ok) throw new Error(result.error);
         setPage(result.data);
-        setSelected(result.data.files[0]?.path ?? null);
+        setSelected(result.data.files[0] ? fileKey(result.data.files[0]) : null);
         setDue(dueResult.ok ? dueResult.data.cards.filter((card) => card.topic) : []);
       } catch (e) {
         if (!active) return;
@@ -102,8 +144,12 @@ export default function MapAllScreen() {
       }
     })();
     return () => { active = false; };
-  }, []);
+  }, [projectId, showAll]);
 
+  const openReview = async (review: ReviewLink) => {
+    const result = await window.drawbridge?.openRecall(review);
+    setError(result && !result.ok ? result.error : "");
+  };
   const matches = (file: MapFile) => {
     if (filter === "strong") return file.status === "understood";
     if (filter === "review") return file.core && file.status !== "understood" && file.status !== "skipped";
@@ -116,10 +162,14 @@ export default function MapAllScreen() {
   useEffect(() => {
     if ((filter === "review" && !showReview) || (filter === "strong" && !showStrong)) setFilter("all");
   }, [filter, showReview, showStrong]);
-  const current = files.find((file) => file.path === selected) ?? files[0] ?? null;
+  const current = files.find((file) => fileKey(file) === selected) ?? files[0] ?? null;
   const points = useMemo(() => arrange(files, edges), [files, edges]);
-  const linked = current ? edges.filter((edge) => edge.fromPath === current.path || edge.toPath === current.path) : [];
+  const linked = current ? edges.filter((edge) => (edge.projectId ?? "") === (current.projectId ?? "") && (edge.fromPath === current.path || edge.toPath === current.path)) : [];
   const reviewFirst = [...page.files].filter((file) => file.core && file.status !== "skipped").sort((a, b) => a.score - b.score).slice(0, 3);
+  const fileOf = (card: DueCard) => files.find((file) => file.path === card.filePath && (file.projectId ?? "") === (card.project?.id ?? ""));
+  // A function whose only check was missed is due, but its file is not on the map yet.
+  const visibleDue = due.filter((card) => showAll || card.project?.id === projectId);
+  const labelOf = (file: MapFile) => showAll && file.projectName ? nameOf(file.path) + " · " + file.projectName : nameOf(file.path);
 
   return (
     <div className="relative size-full file-map-screen">
@@ -134,6 +184,22 @@ export default function MapAllScreen() {
           ] as const).map(([value, label]) => (
             <button className={filter === value ? "is-on" : ""} key={value} type="button" onClick={() => setFilter(value)}>{label}</button>
           ))}
+          <label className="file-map-project">
+            <span>Project</span>
+            <select aria-label="Project" value={showAll ? "" : project?.id ?? ""} onChange={(event) => {
+              const next = projects.find((item) => item.id === event.target.value);
+              setShowAll(!next);
+              onProjectChange(next ? { id: next.id, name: next.name } : null);
+            }}>
+              <option value="">All projects</option>
+              {project && !projects.some((item) => item.id === project.id) && <option value={project.id}>{project.name || "Unnamed project"}</option>}
+              {projects.map((item) => {
+                const name = item.name || "Unnamed project";
+                const duplicate = projects.filter((other) => (other.name || "Unnamed project") === name).length > 1;
+                return <option key={item.id} value={item.id}>{duplicate ? name + " · " + item.id.slice(0, 8) : name}</option>;
+              })}
+            </select>
+          </label>
         </div>
         {error && <p className="file-map-empty">{error}</p>}
         {!error && files.length === 0 && <p className="file-map-empty">No files in this view yet. A file appears after a check on it is passed.</p>}
@@ -147,34 +213,34 @@ export default function MapAllScreen() {
             </mask>
           </defs>
           {edges.map((edge) => {
-            const from = points.get(edge.fromPath);
-            const to = points.get(edge.toPath);
+            const from = points.get((edge.projectId ?? "") + "\0" + edge.fromPath);
+            const to = points.get((edge.projectId ?? "") + "\0" + edge.toPath);
             if (!from || !to) return null;
-            const active = current && (edge.fromPath === current.path || edge.toPath === current.path);
-            return <path key={edge.fromPath + edge.toPath + edge.kind} d={bend(from.x, from.y, to.x, to.y)} className={active ? "is-active" : ""} />;
+            const active = current && (edge.projectId ?? "") === (current.projectId ?? "") && (edge.fromPath === current.path || edge.toPath === current.path);
+            return <path key={(edge.projectId ?? "") + edge.fromPath + edge.toPath + edge.kind} d={bend(from.x, from.y, to.x, to.y)} className={active ? "is-active" : ""} />;
           })}
           {files.map((file) => {
-            const point = points.get(file.path);
+            const point = points.get(fileKey(file));
             if (!point) return null;
             const hub = Math.hypot(point.x - 360, point.y - 300) < 8;
             const radius = hub ? 36 : 10 + file.score * 7;
             return (
-              <g key={file.path} className={matches(file) ? "" : "is-dim"} onClick={() => setSelected(file.path)}>
+              <g key={fileKey(file)} className={matches(file) ? "" : "is-dim"} onClick={() => setSelected(fileKey(file))}>
                 {hub ? hubDots.map((dot) => (
                   <circle key={dot.x + "," + dot.y} cx={point.x + dot.x} cy={point.y + dot.y} r={dot.r} fill={dot.fill} />
                 )) : (
                   <circle cx={point.x} cy={point.y} r={radius} mask="url(#file-stipple)" className={"file-map-node status-" + file.status} />
                 )}
-                {file.path === current?.path && (
+                {fileKey(file) === (current ? fileKey(current) : "") && (
                   <circle cx={point.x} cy={point.y} r={radius + (hub ? 8 : 5)} className="file-map-ring" />
                 )}
               </g>
             );
           })}
           {files.map((file) => {
-            const point = points.get(file.path);
+            const point = points.get(fileKey(file));
             if (!point) return null;
-            const label = nameOf(file.path);
+            const label = labelOf(file);
             const hub = Math.hypot(point.x - 360, point.y - 300) < 8;
             const radius = hub ? 36 : 10 + file.score * 7;
             const width = label.length * 7.2 + 12;
@@ -182,7 +248,7 @@ export default function MapAllScreen() {
             const x = outside ? point.x + radius + 6 : point.x - radius - 6 - width;
             const y = point.y - 11;
             return (
-              <g key={file.path + "-label"} className={"file-map-label" + (matches(file) ? "" : " is-dim")} onClick={() => setSelected(file.path)}>
+              <g key={fileKey(file) + "-label"} className={"file-map-label" + (matches(file) ? "" : " is-dim")} onClick={() => setSelected(fileKey(file))}>
                 <rect x={x} y={y} width={width} height={22} rx="6" />
                 <text x={x + 6} y={point.y + 4}>{label}</text>
               </g>
@@ -197,33 +263,30 @@ export default function MapAllScreen() {
           {current ? (
             <>
               <p className="file-map-selected-name">{nameOf(current.path)}</p>
+              {current.projectName && <p className="file-map-weak">{current.projectName}</p>}
               {current.concept && <p className="file-map-weak">Weak point: {current.concept}</p>}
               <p className="file-map-score">{Math.round(current.score * 100)}% <span>{statusLabel(current)}</span></p>
               <p className="file-map-linked-label">Linked files</p>
               <p className="file-map-linked">{linked.length === 0 ? "None saved" : linked.map((edge) => nameOf(edge.fromPath === current.path ? edge.toPath : edge.fromPath)).join(" · ")}</p>
-              <button className="file-map-review" type="button" onClick={() => { void window.drawbridge?.openRecall(current.topic || current.concept || nameOf(current.path)); }}>Review this file</button>
+              {current.review && <button className="file-map-review" type="button" onClick={() => { if (current.review) void openReview(current.review); }}>Review this file</button>}
             </>
           ) : <p className="file-map-linked">Select a file on the map.</p>}
         </section>
         <section className="file-map-card" aria-label="Functions due for review">
           <h2>Due functions</h2>
-          {due.length === 0 && <p className="file-map-linked">Nothing is due.</p>}
+          {visibleDue.length === 0 && <p className="file-map-linked">Nothing is due.</p>}
           <ul className="file-map-due">
-            {due.map((card) => {
-              const file = files.find((item) => item.topic === card.topic);
-              const chosen = file !== undefined && current?.path === file.path;
+            {visibleDue.map((card) => {
+              const file = fileOf(card);
+              const chosen = file !== undefined && current !== null && fileKey(current) === fileKey(file);
               return (
-                <li key={(card.topic ?? card.concept) + card.dueAt}>
+                <li key={card.cardId}>
                   {file ? (
-                    <button className={chosen ? "is-on" : ""} type="button" onClick={() => { setFilter("all"); setSelected(file.path); }}>
+                    <button className={chosen ? "is-on" : ""} type="button" title={card.filePath} onClick={() => { setFilter("all"); setSelected(fileKey(file)); }}>
                       {card.topic}
                     </button>
-                  ) : (
-                    <>
-                      <span>{card.topic}</span>
-                      <button className="file-map-review" type="button" onClick={() => { void window.drawbridge?.openRecall(card.topic ?? ""); }}>Review</button>
-                    </>
-                  )}
+                  ) : <span title={card.filePath}>{card.topic}</span>}
+                  <button className="file-map-review" type="button" onClick={() => { void openReview(card); }}>Review</button>
                 </li>
               );
             })}
@@ -233,8 +296,8 @@ export default function MapAllScreen() {
           <h2>Review first</h2>
           {reviewFirst.length === 0 && <p className="file-map-linked">No checked files yet.</p>}
           {reviewFirst.map((file) => (
-            <button key={file.path} type="button" onClick={() => { setFilter("all"); setSelected(file.path); }}>
-              <span>{nameOf(file.path)}</span>
+            <button key={fileKey(file)} type="button" onClick={() => { setFilter("all"); setSelected(fileKey(file)); }}>
+              <span>{labelOf(file)}</span>
               <i style={{ width: Math.max(8, file.score * 92) }} />
               <strong>{Math.round(file.score * 100)}%</strong>
             </button>

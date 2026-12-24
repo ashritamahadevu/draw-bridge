@@ -181,7 +181,11 @@ export async function startDashboardBackend(options: { databasePath: string; tok
         if (!isDemoScenario(name)) { reply(400, { error: "Unknown scenario" }); return; }
         reply(200, { scenario: database.loadDemo(name, demoEvents(name)) }); return;
       }
-      if (req.method === "GET" && url.pathname === "/v1/map") { reply(200, database.map()); return; }
+      if (req.method === "GET" && url.pathname === "/v1/map") {
+        const projectId = url.searchParams.get("projectId");
+        if (projectId !== null && !isProjectId(projectId)) { reply(400, { error: "Invalid project ID" }); return; }
+        reply(200, database.map(Date.now(), projectId ?? undefined)); return;
+      }
       if (req.method === "GET" && url.pathname === "/v1/interview/brief") {
         try { reply(200, JSON.parse(fs.readFileSync(path.join(keyDir, "prep-brief.json"), "utf8"))); }
         catch { reply(200, { company: "", role: "", focus: "", projectId: "", projectName: "" }); }

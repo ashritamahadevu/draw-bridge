@@ -54,7 +54,8 @@ export function collapseEdits(edits: readonly AgentEdit[]): AgentEdit[] {
       ...edit,
       snippet: joinSnippet(prior.snippet, edit.snippet),
       hunks: [...prior.hunks, ...edit.hunks],
-      created: prior.created || edit.created,
+      // Only the first write can create the file. Removing it later must not lose an older version.
+      created: prior.created,
       next: edit.next ?? prior.next,
       restore: previous !== undefined && next !== undefined ? { previous, next } : edit.restore ?? prior.restore,
     });

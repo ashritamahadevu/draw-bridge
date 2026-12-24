@@ -426,6 +426,20 @@ function measure(unit: RawUnit, units: RawUnit[], source: string): { calls: stri
   return { calls, denseOps, branches, loops, stateChanges };
 }
 
+/** "Camera" for a method of Camera. Two `__init__` methods in one file differ only by this. */
+function ownerOf(unit: RawUnit, units: RawUnit[]): string | undefined {
+  const names = units
+    .filter(
+      (other) =>
+        other !== unit &&
+        other.node.startIndex <= unit.node.startIndex &&
+        other.node.endIndex >= unit.node.endIndex,
+    )
+    .sort((a, b) => a.node.startIndex - b.node.startIndex || b.node.endIndex - a.node.endIndex)
+    .map((other) => other.name);
+  return names.length > 0 ? names.join(".") : undefined;
+}
+
 function buildDraft(file: string, language: string, unit: RawUnit, units: RawUnit[], source: string, options: AnalyzeOptions | undefined): Draft {
   const metrics = measure(unit, units, source);
   const code = sliceSource(source, unit.node.startIndex, unit.node.endIndex);
@@ -433,8 +447,10 @@ function buildDraft(file: string, language: string, unit: RawUnit, units: RawUni
   const startLine = unit.node.startPosition.row + 1;
   const endLine = unit.node.endPosition.row + 1;
   const recursive = metrics.calls.includes(unit.name);
+  const owner = ownerOf(unit, units);
   const fact: UnitFact = {
     unit: unit.name,
+    ...(owner ? { owner } : {}),
     file,
     language,
     kind: unit.kind,

@@ -3,11 +3,12 @@
  *
  *   npm run test:integration                 # all scenarios
  *   npm run test:integration -- --only a,b   # a subset
+ *   npm run test:integration -- --jobs 3     # several windows at once
  *
  * Launches the locally installed VS Code (no download) once per scenario
  * phase, with a throwaway --user-data-dir, --extensions-dir, workspace and
- * COMPREHENSION_GUARD_HOME under the OS temp folder. The user's real profile
- * and ~/.comprehension-guard are never touched.
+ * COMPREHENSION_GUARD_HOME under the OS temp folder. The user's real profile,
+ * ~/.comprehension-guard and ~/.drawbridge are never touched.
  */
 import { execFileSync } from "child_process";
 import * as fs from "fs";
@@ -15,7 +16,7 @@ import * as os from "os";
 import * as path from "path";
 import { runTests } from "@vscode/test-electron";
 import * as esbuild from "esbuild";
-import { AGENT_BEFORE, AGENT_NEW_BODY, SCENARIOS, type ScenarioMeta } from "./manifest";
+import { AGENT_BEFORE, AGENT_NEW_BODY, EXISTING_FILES, SCENARIOS, type ScenarioMeta } from "./manifest";
 import { claudeWritePayloads, runNotify } from "./hookSim";
 
 const REPO = path.resolve(__dirname, "..", "..");
@@ -49,6 +50,8 @@ async function main(): Promise<void> {
   const onlyIdx = args.indexOf("--only");
   const only = onlyIdx >= 0 ? new Set(args[onlyIdx + 1].split(",").map((s) => s.trim())) : undefined;
   const keep = args.includes("--keep");
+  const jobsIdx = args.indexOf("--jobs");
+  const jobs = jobsIdx >= 0 ? Math.max(1, Number(args[jobsIdx + 1]) || 1) : 1;
 
   if (!fs.existsSync(CODE)) {
     throw new Error("VS Code not found at " + CODE + ". Set CG_VSCODE_PATH.");
@@ -74,12 +77,20 @@ async function main(): Promise<void> {
   if (selected.length === 0) {
     throw new Error("No scenarios matched.");
   }
+  // Every scenario has its own profile, workspace and guard home, so windows do not share state.
+  const slots: (ScenarioOutcome | undefined)[] = selected.map(() => undefined);
   const outcomes: ScenarioOutcome[] = [];
-  for (const scenario of selected) {
-    outcomes.push(await runScenario(scenario, keep, exe));
-    fs.mkdirSync(path.dirname(RESULTS_OUT), { recursive: true });
-    fs.writeFileSync(RESULTS_OUT, JSON.stringify(outcomes, null, 2));
-  }
+  let nextIndex = 0;
+  const worker = async (): Promise<void> => {
+    while (nextIndex < selected.length) {
+      const index = nextIndex++;
+      slots[index] = await runScenario(selected[index], keep, exe);
+      fs.mkdirSync(path.dirname(RESULTS_OUT), { recursive: true });
+      fs.writeFileSync(RESULTS_OUT, JSON.stringify(slots.filter(Boolean), null, 2));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(jobs, selected.length) }, worker));
+  outcomes.push(...slots.filter((slot): slot is ScenarioOutcome => slot !== undefined));
 
   console.log("\n=== Interruption scenarios ===");
   for (const outcome of outcomes) {
@@ -194,9 +205,17 @@ async function runScenario(scenario: ScenarioMeta, keep: boolean, exe: string): 
     fs.mkdirSync(dir, { recursive: true });
   }
   writeUserSettings(userData);
+  const drawbridge = path.join(root, "drawbridge");
+  fs.mkdirSync(drawbridge);
+  fs.writeFileSync(path.join(drawbridge, "setup.json"), JSON.stringify({ completed: true }));
   fs.mkdirSync(path.join(workspace, "src"), { recursive: true });
   fs.writeFileSync(path.join(workspace, "README.txt"), "integration workspace\n");
 
+  if (scenario.preLaunch === "existing-files") {
+    for (const [rel, text] of Object.entries(EXISTING_FILES)) {
+      fs.writeFileSync(path.join(workspace, rel), text);
+    }
+  }
   if (scenario.preLaunch === "inbox-event") {
     const file = path.join(workspace, "src", "inbox.js");
     fs.writeFileSync(file, AGENT_BEFORE);
@@ -249,6 +268,9 @@ async function runScenario(scenario: ScenarioMeta, keep: boolean, exe: string): 
             CG_WORKSPACE: workspace,
             CG_REPO: REPO,
             COMPREHENSION_GUARD_HOME: guardHome,
+            // Without this the test window pairs with the real desktop app and saves its checks there.
+            DRAWBRIDGE_DATA_DIR: drawbridge,
+            DRAWBRIDGE_PORT: "9",
           },
         }),
         PHASE_TIMEOUT_MS,

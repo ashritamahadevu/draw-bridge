@@ -58,8 +58,10 @@ export type AttemptRecord = {
   charCount: number;
   mode: GradingMode;
   conceptTags: string[];
-  /** Specific idea under the concept, such as a function signature. Recall is scheduled on this. */
+  /** Specific idea under the concept, such as a function signature. Shown in History. */
   topic?: string;
+  /** The function this check was about. Recall is scheduled on this, and only on this. */
+  target?: ReviewTarget;
   criterionResults?: { id: string; verdict: "pass" | "fail" | "n/a" }[];
   passed: boolean;
   outcome?: AttemptOutcome;
@@ -79,11 +81,32 @@ export type ConceptMastery = {
   attempts: number;
   lastSeen: number;
 };
+/** One function in one project. It says where the code is and never holds the code itself. */
+export type ReviewTarget = {
+  /** Hash of the project, file, enclosing class, and name. */
+  cardId: string;
+  /** Workspace folder URI. It stays on this computer; the dashboard gets a hash. */
+  projectUri: string;
+  projectName: string;
+  /** Relative to the project, with forward slashes. */
+  filePath: string;
+  unit: string;
+  owner?: string;
+  signature: string;
+  fingerprint: string;
+  /** Planner score at neutral mastery. Sets how many questions a review starts with. */
+  value: number;
+  concept: string;
+};
 export type RecallCard = {
   /** Parent concept. Mastery stays on this broad tag. */
   concept: string;
-  /** The scheduled leaf. Absent on older cards, which are not offered for recall. */
+  /** Display label, such as Camera.read. */
   topic?: string;
+  /** Absent on cards saved before reviews were tied to a function. Those are not offered. */
+  target?: ReviewTarget;
+  /** The function could not be found at the last review. The next check on it brings the card back. */
+  retired?: boolean;
   ease: number;
   intervalDays: number;
   repetitions: number;

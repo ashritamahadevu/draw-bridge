@@ -6,7 +6,8 @@ import type { UnderstandStatus } from "../../../src/memory/understanding.js";
 
 export type { HomeSummary, ProjectSummary };
 export type RankReport = { stage: RankStage; stats: RankStats; frozen: boolean };
-export type DueCard = { concept: string; topic?: string; dueAt: number };
+export type ReviewLink = { cardId: string; editor?: string };
+export type DueCard = ReviewLink & { concept: string; topic?: string; dueAt: number; filePath?: string; project?: { id: string; name: string } };
 export type GrowthPage = {
   days: 7 | 30 | null;
   totalChecks: number;
@@ -16,9 +17,9 @@ export type GrowthPage = {
   firstTry: { completedChecks: number; averageScoreOutOfFive: number | null };
   points: { eventId: string; timestamp: number; scoreOutOfFive: number }[];
 };
-export type MapFile = { path: string; status: UnderstandStatus; score: number; core: boolean; concept?: string; topic?: string };
-export type MapEdge = { fromPath: string; toPath: string; kind: string };
-export type MapPage = { files: MapFile[]; edges: MapEdge[] };
+export type MapFile = { path: string; status: UnderstandStatus; score: number; core: boolean; concept?: string; topic?: string; projectId?: string; projectName?: string; review?: ReviewLink };
+export type MapEdge = { fromPath: string; toPath: string; kind: string; projectId?: string };
+export type MapPage = { files: MapFile[]; edges: MapEdge[]; projectId: string | null };
 
 export type HistoryPage = { checks: ReviewEvent[]; limit: number; offset: number; projectId: string | null };
 export type CommitRow = CommitEvent & { coverage: CommitCoverage; uncovered: string[] };
@@ -85,7 +86,7 @@ export interface DashboardBridge {
   readRank(): Promise<Result<RankReport>>;
   readDue(): Promise<Result<{ cards: DueCard[] }>>;
   readGrowth(days: "7" | "30" | "all"): Promise<Result<GrowthPage>>;
-  readMap(): Promise<Result<MapPage>>;
+  readMap(projectId?: string): Promise<Result<MapPage>>;
   readInterviewPrep(projectId: string): Promise<Result<{ prep: InterviewPrep }>>;
   readInterviews(): Promise<Result<{ interviews: InterviewSummary[] }>>;
   readInterview(id: string): Promise<Result<{ interview: InterviewView }>>;
@@ -109,7 +110,7 @@ export interface DashboardBridge {
   openExternal(url: string): Promise<Result<null>>;
   loadScenario?(name: string): Promise<Result<{ scenario: string | null }>>;
   readScenario?(): Promise<Result<{ scenario: string | null }>>;
-  openRecall(topic: string): Promise<Result<null>>;
+  openRecall(review: ReviewLink): Promise<Result<null>>;
   readUpdateStatus(): Promise<UpdateStatus | null>;
   onUpdateStatus(listener: (status: UpdateStatus) => void): () => void;
   installUpdate(): Promise<Result<null>>;

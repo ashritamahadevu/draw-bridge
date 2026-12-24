@@ -8,10 +8,10 @@ import { registerEditGuard } from "./editGuard";
 import { setLogSink } from "./llm";
 import { warmParsers } from "./sizing/parser";
 import { clearApiKey, setApiKey } from "./secrets";
-import { dueConcepts, getMastery, getProfile, saveProfile } from "./memory/remember";
+import { dueCards, getMastery, getProfile, saveProfile } from "./memory/remember";
 import { showUnderstandingMapFor } from "./mapPanel";
-import { buildPrepSet, offerLoginRecall, startRecall } from "./walkthrough";
-import { parseRecallTopic } from "./dashboard/recallLink";
+import { buildPrepSet, cardIdForTopic, offerLoginRecall, resumePendingReview, startRecall } from "./walkthrough";
+import { parseRecallCardId, parseRecallTopic } from "./dashboard/recallLink";
 import { deleteCodeIndex, indexFile, indexWorkspace, searchCode } from "./memory/rag";
 import { retrievability } from "./memory/scheduler";
 import { signIn, signOut } from "./memory/sync";
@@ -28,10 +28,12 @@ import {
   setBypassArmed,
   state,
 } from "./state";
+import { withDurableState } from "./memory/durableState";
 
 let statusBarItem: vscode.StatusBarItem;
 
-export function activate(context: vscode.ExtensionContext): void {
+export function activate(extension: vscode.ExtensionContext): void {
+  const context = withDurableState(extension);
   const output = vscode.window.createOutputChannel("Comprehension Guard");
   context.subscriptions.push(output);
   setLogSink((line) => output.appendLine(line));
@@ -42,9 +44,11 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(vscode.window.registerUriHandler({
     handleUri(uri) {
       if (uri.path.replace(/^\//, "") !== "recall") return;
-      const topic = parseRecallTopic(new URLSearchParams(uri.query).get("topic"));
-      if (!topic) return;
-      void startRecall(context, topic);
+      const params = new URLSearchParams(uri.query);
+      const cardId = parseRecallCardId(params.get("card"));
+      const topic = parseRecallTopic(params.get("topic"));
+      if (!cardId && !topic) return;
+      void startRecall(context, cardId ?? cardIdForTopic(context, topic ?? ""));
     },
   }));
 
@@ -65,7 +69,12 @@ export function activate(context: vscode.ExtensionContext): void {
   registerEditGuard(context);
   registerDogfoodReport(context);
   warmParsers();
-  void offerLoginRecall(context);
+  // Opening a project that is already open only focuses its window, so look again then.
+  // The short wait lets the entry saved by the other window arrive.
+  context.subscriptions.push(vscode.window.onDidChangeWindowState((windowState) => {
+    if (windowState.focused) setTimeout(() => { void resumePendingReview(context); }, 500);
+  }));
+  void resumePendingReview(context).then((resumed) => (resumed ? undefined : offerLoginRecall(context)));
 
   // Toggle on/off.
   context.subscriptions.push(
@@ -188,12 +197,12 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("comprehensionGuard.showDueConcepts", () => {
       const now = Date.now();
-      const due = dueConcepts(context, now);
+      const due = dueCards(context, now);
       output.clear();
       output.appendLine("Comprehension Guard - Due concepts");
       output.appendLine("");
       if (due.length === 0) {
-        output.appendLine("Nothing is due.");
+        output.appendLine("Nothing is due in this project.");
       } else {
         for (const card of due) {
           const recall = Math.round(retrievability(card, now) * 100);

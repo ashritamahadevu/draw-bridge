@@ -90,7 +90,7 @@ function script(judgeBehaviour: (n: number) => Behaviour, question: unknown = FR
 }
 
 const attempts = (ctx: ReturnType<typeof fakeContext>) =>
-  (ctx.store.get("comprehensionGuard.attempts") as { outcome: string; passed: boolean }[] | undefined) ?? [];
+  (ctx.store.get("comprehensionGuard.attempts") as { outcome: string; passed: boolean; score?: number }[] | undefined) ?? [];
 
 function generateRequests(): { body: string }[] {
   return server.requests.filter((request) => request.kind === "generate");
@@ -112,17 +112,35 @@ describe("the model writes the question", () => {
 
   test("a wrong multiple-choice answer returns the same question with that choice struck out", async () => {
     server.handler = () => ollamaReply(MCQ_QUESTION);
-    const gate = startGate(fakeContext());
+    const ctx = fakeContext();
+    const gate = startGate(ctx);
     const panel = await openPanel();
     assert.equal(panel.questions()[0].questionText, MCQ_QUESTION.question);
     panel.fromWebview({ type: "submit", selectedIndex: 0 });
-    await waitFor(() => panel.questions().length > 1, 1000, "same question again");
-    assert.equal(panel.feedback().length, 0);
-    assert.equal(panel.questions()[1].questionText, MCQ_QUESTION.question);
-    assert.deepEqual(panel.questions()[1].eliminated, [0]);
+    await waitFor(() => panel.feedback().length > 0, 1000, "incorrect screen");
+    assert.equal(panel.questions().at(-1)?.questionText, MCQ_QUESTION.question);
+    assert.deepEqual(panel.questions().at(-1)?.eliminated, [0]);
     assert.equal(generateRequests().length, 1, "a miss should not ask for a new question");
     panel.fromWebview({ type: "submit", selectedIndex: MCQ_QUESTION.correctIndex });
+    await waitFor(() => panel.feedback().some((item) => item.passed === true), 2000, "correct screen");
+    assert.equal(gate.settled(), false, "a correct screen stays until it is dismissed");
+    panel.fromWebview({ type: "next_question" });
     assert.equal(await gate.promise, true);
+    assert.equal(attempts(ctx).at(-1)?.score, 0.5);
+  });
+
+  test("three options allow one attempt, and a miss fails the check", async () => {
+    server.handler = () => ollamaReply({ ...MCQ_QUESTION, options: ["5", "6", "123"] });
+    const ctx = fakeContext();
+    const gate = startGate(ctx);
+    const panel = await openPanel();
+    panel.fromWebview({ type: "submit", selectedIndex: 0 });
+    await waitFor(() => panel.feedback().some((item) => item.allowRetry === false), 1000, "final miss");
+    assert.equal(panel.questions().length, 1, "a three-option question is not asked again");
+    panel.fromWebview({ type: "next_question" });
+    assert.equal(await gate.promise, false);
+    assert.equal(attempts(ctx).at(-1)?.outcome, "fail");
+    assert.equal(attempts(ctx).at(-1)?.score, 0);
   });
 });
 
@@ -284,6 +302,9 @@ describe("network drops mid-quiz (after the question is shown)", () => {
     const gate = startGate(ctx);
     const panel = await openPanel();
     panel.fromWebview({ type: "submit", answer: GOOD_ANSWER });
+    await waitFor(() => panel.feedback().some((item) => item.passed === true), 3000, "correct screen");
+    assert.equal(gate.settled(), false);
+    panel.fromWebview({ type: "next_question" });
     assert.equal(await gate.promise, true);
     assert.equal(attempts(ctx).at(-1)!.outcome, "pass");
   });
@@ -297,6 +318,8 @@ describe("slow grading: what the user can do while it runs", () => {
     panel.fromWebview({ type: "submit", answer: GOOD_ANSWER });
     await new Promise((r) => setTimeout(r, 400));
     assert.ok(panel.toWebview.some((message) => message.type === "grading"), "the panel is told grading is in progress");
+    await waitFor(() => panel.feedback().some((item) => item.passed === true), 3000, "correct screen");
+    panel.fromWebview({ type: "next_question" });
     assert.equal(await gate.promise, true);
   });
 

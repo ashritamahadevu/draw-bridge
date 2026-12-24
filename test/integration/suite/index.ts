@@ -9,7 +9,7 @@ import {
   installWebviewSpy,
   restoreClipboard,
 } from "./driver";
-import { SCENARIO_IMPLS } from "./scenarios";
+import { SCENARIO_IMPLS, SCENARIO_SETUP } from "./scenarios";
 
 const SCENARIO_TIMEOUT_MS = 100_000;
 
@@ -41,6 +41,7 @@ export async function run(): Promise<void> {
     rec.flush();
     return;
   }
+  SCENARIO_SETUP[id]?.(phase);
   await ext.activate();
 
   const step = impl[phase - 1];

@@ -15,9 +15,11 @@ import {
   subscribeQuizBypass,
   takeQuizBypass,
 } from "./state";
-import { gradedScore, logReview, misconceptionsFor, rememberCheck } from "./memory/remember";
+import { gradedScore, logReview, misconceptionsFor, rememberCheck, scheduleReview } from "./memory/remember";
 import { addAttempt, saveMisgradeReport } from "./store";
-import type { AttemptOutcome, AttemptRecord, AttemptSource, CriterionVerdict, GeneratedQuestion } from "./types";
+import { asksAnother, questionCredit, reviewOutcome, totalQuestions, type ReviewResult } from "./memory/reviewBudget";
+import { highlightCode } from "./codeHighlight";
+import type { AttemptOutcome, AttemptRecord, AttemptSource, CriterionVerdict, GeneratedQuestion, QuestionKind, ReviewTarget } from "./types";
 import { sameCode } from "./debugCode";
 import { canRunDebugLocally, runDebugCases } from "./debugRun";
 import type { DocumentLock } from "./documentLock";
@@ -104,8 +106,15 @@ function demoQuestion(): GeneratedQuestion | undefined {
   }
 }
 
-/** Long enough to see the correct-answer screen, short enough that the code is not held. */
-const PASS_HOLD_MS = 400;
+/** Result screens stay until the student clicks. A submit left on the result screen is ignored. */
+async function waitForResultClick(view: QuizView): Promise<QuizAction> {
+  while (true) {
+    const action = await waitForQuizAction(view);
+    if (action.type !== "submit") {
+      return action;
+    }
+  }
+}
 
 export type GateMeta = {
   source?: AttemptSource;
@@ -115,6 +124,8 @@ export type GateMeta = {
   groupId?: string;
   shape?: "general" | "chunk";
   topic?: string;
+  /** The function this question is about. Absent when the check covers more than one. */
+  target?: ReviewTarget;
   /** 1-based question index and total questions in this change. */
   progress?: { index: number; total: number };
   editor?: vscode.TextEditor;
@@ -273,23 +284,16 @@ async function runComprehensionGateBody(
     : undefined;
 
   /* Highlight the pasted lines in the active editor for the duration of the quiz */
-  let pasteDecoration: vscode.TextEditorDecorationType | undefined;
-  if (meta?.editor && meta?.range && question.kind !== "debug") {
-    pasteDecoration = vscode.window.createTextEditorDecorationType({
-      isWholeLine: true,
-      backgroundColor: new vscode.ThemeColor("diffEditor.insertedTextBackground"),
-      borderColor: new vscode.ThemeColor("diffEditor.insertedTextBorder"),
-      overviewRulerColor: new vscode.ThemeColor("editorOverviewRuler.addedForeground"),
-      overviewRulerLane: vscode.OverviewRulerLane.Left,
-    });
-    meta.editor.setDecorations(pasteDecoration, [meta.range]);
-  }
+  const pasteDecoration = meta?.editor && meta.range && question.kind !== "debug"
+    ? highlightCode(meta.editor, meta.range)
+    : undefined;
 
   let followups = 0;
   const maxFollowups = getMaxFollowups();
   const judgeConfigId = getJudgeConfigId();
 
   let eliminatedChoices: number[] = [];
+  let mcqAttempt = 0;
   let lastStudentAnswer = "";
   let lastFeedback = "";
   let lastMisconception = "";
@@ -326,6 +330,7 @@ async function runComprehensionGateBody(
       source: meta?.source,
       filePath: meta?.filePath,
       topic: meta?.topic,
+      target: meta?.target,
       misconceptions: misconceptionsFor({ mode, passed, criterionResults }),
     };
     draft.score = outcome === "ungraded" ? undefined : scoreOverride ?? gradedScore(draft);
@@ -513,6 +518,7 @@ async function runComprehensionGateBody(
         }
         question = replacement;
         eliminatedChoices = [];
+        mcqAttempt = 0;
         resetDashboardQuestion();
         view.showQuestion(question);
         continue;
@@ -539,6 +545,18 @@ async function runComprehensionGateBody(
         if (graded.passed) {
           debug.dispose();
           meta?.lock?.resume();
+          view.showFeedback({ message: "Correct! The code has been accepted.", passed: true });
+          const click = await waitForResultClick(view);
+          if (click.type === "cancel") {
+            await recordAttempt(false, "fail");
+            view.close();
+            return false;
+          }
+          if (click.type === "bypass") {
+            await recordAttempt(false, "bypass");
+            view.close();
+            return true;
+          }
           await recordAttempt(true, "pass", undefined, 1);
           view.close();
           return true;
@@ -558,6 +576,20 @@ async function runComprehensionGateBody(
           continue;
         }
         await restoreDebug(debug);
+        view.showFeedback({
+          message: lastFeedback,
+          missed: graded.missed,
+          allowDispute: true,
+          passed: false,
+          allowRetry: false,
+          allowNextQuestion: true,
+        });
+        const click = await waitForResultClick(view);
+        if (click.type === "bypass") {
+          await recordAttempt(false, "bypass");
+          view.close();
+          return true;
+        }
         await recordAttempt(false, "fail", undefined, 0);
         view.close();
         return false;
@@ -573,10 +605,23 @@ async function runComprehensionGateBody(
         const ok = gradeMcq(question, selectedIndex);
         assessed = true;
         lastStudentAnswer = question.options?.[selectedIndex] ?? String(selectedIndex);
+        mcqAttempt += 1;
+        const allowedAttempts = Math.max(1, (question.options?.length ?? 4) - 2);
         if (ok) {
-          await recordAttempt(true, "pass");
+          const score = 1 / mcqAttempt;
           view.showFeedback({ message: "Correct! The code has been accepted.", passed: true });
-          await new Promise<void>((resolve) => setTimeout(resolve, PASS_HOLD_MS));
+          const click = await waitForResultClick(view);
+          if (click.type === "cancel") {
+            await recordAttempt(false, "fail", undefined, 0);
+            view.close();
+            return false;
+          }
+          if (click.type === "bypass") {
+            await recordAttempt(false, "bypass");
+            view.close();
+            return true;
+          }
+          await recordAttempt(true, "pass", undefined, score);
           view.close();
           return true;
         }
@@ -587,12 +632,31 @@ async function runComprehensionGateBody(
           eliminatedChoices.push(selectedIndex);
         }
 
-        if (followups <= maxFollowups) {
+        if (mcqAttempt < allowedAttempts) {
           view.showQuestion(question, undefined, eliminatedChoices);
+          view.showFeedback({
+            message: lastFeedback,
+            allowDispute: true,
+            passed: false,
+            allowNextQuestion: true,
+          });
           continue;
         }
 
-        await recordAttempt(false, "fail");
+        view.showFeedback({
+          message: lastFeedback,
+          allowDispute: true,
+          passed: false,
+          allowRetry: false,
+          allowNextQuestion: true,
+        });
+        const click = await waitForResultClick(view);
+        if (click.type === "bypass") {
+          await recordAttempt(false, "bypass");
+          view.close();
+          return true;
+        }
+        await recordAttempt(false, "fail", undefined, 0);
         view.close();
         return false;
       }
@@ -605,9 +669,19 @@ async function runComprehensionGateBody(
         lastStudentAnswer = order.map(i => question.items?.[i] ?? String(i)).join(" → ");
         const ok = score >= 0.999;
         if (ok) {
-          await recordAttempt(true, "pass", undefined, score);
           view.showFeedback({ message: "Correct! The code has been accepted.", passed: true });
-          await new Promise<void>((resolve) => setTimeout(resolve, PASS_HOLD_MS));
+          const click = await waitForResultClick(view);
+          if (click.type === "cancel") {
+            await recordAttempt(false, "fail", undefined, score);
+            view.close();
+            return false;
+          }
+          if (click.type === "bypass") {
+            await recordAttempt(false, "bypass");
+            view.close();
+            return true;
+          }
+          await recordAttempt(true, "pass", undefined, score);
           view.close();
           return true;
         }
@@ -616,6 +690,19 @@ async function runComprehensionGateBody(
         if (followups <= maxFollowups) {
           view.showFeedback({ message: lastFeedback, allowDispute: true, passed: false, allowNextQuestion: followups < maxFollowups });
           continue;
+        }
+        view.showFeedback({
+          message: lastFeedback,
+          allowDispute: true,
+          passed: false,
+          allowRetry: false,
+          allowNextQuestion: true,
+        });
+        const click = await waitForResultClick(view);
+        if (click.type === "bypass") {
+          await recordAttempt(false, "bypass");
+          view.close();
+          return true;
         }
         await recordAttempt(false, "fail", undefined, score);
         view.close();
@@ -727,9 +814,19 @@ async function runComprehensionGateBody(
       lastCriterionResults = criterionResults;
 
       if (agg.outcome === "pass") {
-        await recordAttempt(true, "pass", criterionResults);
         view.showFeedback({ message: "Correct! The code has been accepted.", passed: true });
-        await new Promise<void>((resolve) => setTimeout(resolve, PASS_HOLD_MS));
+        const click = await waitForResultClick(view);
+        if (click.type === "cancel") {
+          await recordAttempt(false, "fail", criterionResults);
+          view.close();
+          return false;
+        }
+        if (click.type === "bypass") {
+          await recordAttempt(false, "bypass");
+          view.close();
+          return true;
+        }
+        await recordAttempt(true, "pass", criterionResults);
         view.close();
         return true;
       }
@@ -747,6 +844,25 @@ async function runComprehensionGateBody(
         continue;
       }
 
+      view.showFeedback({
+        message: lastFeedback,
+        allowDispute: true,
+        passed: false,
+        allowRetry: false,
+        allowNextQuestion: true,
+      });
+      const click = await waitForResultClick(view);
+      if (click.type === "bypass") {
+        await recordAttempt(false, "bypass");
+        view.close();
+        return true;
+      }
+      if (click.type === "dispute") {
+        // The main loop handles a dispute only before the next wait. Finish it here.
+        view.close();
+        await recordAttempt(true, "disputed", criterionResults);
+        return true;
+      }
       await recordAttempt(false, "fail", criterionResults);
       view.close();
       return false;
@@ -778,32 +894,126 @@ async function waitForQuizAction(
   }
 }
 
-export async function runSession(
+/**
+ * When a spaced review opens the function in the editor.
+ * "start" is for questions that need the code in front of the student: nobody should have to
+ * remember it line by line. "after-answer" is for questions about design or tradeoffs, which are
+ * answered from memory first. Once open, the code stays open for the rest of the review.
+ */
+export const CODE_OPENS: Record<QuestionKind, "start" | "after-answer"> = {
+  "multiple-choice": "start",
+  "free-text": "start",
+  ordering: "start",
+  debug: "start",
+};
+
+export type SessionReview = {
+  target: ReviewTarget;
+  /** Questions to ask if none are missed. */
+  planned: number;
+  /** Writes one more question about the same function. Null ends the review early. */
+  next: (asked: GeneratedQuestion[]) => Promise<GeneratedQuestion | null>;
+  /** Opens and highlights the function. */
+  reveal: () => Promise<vscode.Disposable>;
+};
+
+export type SessionInput = {
+  snippet: string;
+  filePath?: string;
+  language?: string;
+  /** Every question, or only the first one when `review` writes the rest. */
+  questions: GeneratedQuestion[];
+  source?: AttemptSource;
+  groupId?: string;
+  shape?: "general" | "chunk";
+  topic?: string;
+  recall?: boolean;
+  review?: SessionReview;
+};
+
+/** Everything a session must finish on every exit: the schedule and the highlight. */
+type SessionState = {
+  results: ReviewResult[];
+  shown?: vscode.Disposable;
+};
+
+export async function runSession(context: vscode.ExtensionContext, input: SessionInput): Promise<boolean> {
+  const session: SessionState = { results: [] };
+  try {
+    return await runSessionQuestions(context, input, session);
+  } finally {
+    session.shown?.dispose();
+    const overall = reviewOutcome(session.results);
+    if (input.review && overall) {
+      await scheduleReview(context, input.review.target, overall.outcome, overall.score);
+    }
+  }
+}
+
+async function runSessionQuestions(
   context: vscode.ExtensionContext,
-  input: {
-    snippet: string;
-    filePath?: string;
-    language?: string;
-    questions: GeneratedQuestion[];
-    source?: AttemptSource;
-    groupId?: string;
-    shape?: "general" | "chunk";
-    topic?: string;
-    recall?: boolean;
-  },
+  input: SessionInput,
+  session: SessionState,
 ): Promise<boolean> {
-  if (input.questions.length === 0) {
+  const firstQuestion = input.questions[0];
+  if (!firstQuestion) {
     return false;
+  }
+  const { review } = input;
+  const { results } = session;
+  const reveal = async (): Promise<void> => {
+    if (!review || session.shown) {
+      return;
+    }
+    try {
+      session.shown = await review.reveal();
+    } catch {
+      // The question still stands without the editor.
+    }
+  };
+  const asked: GeneratedQuestion[] = [];
+  const questionTotal = () => (review ? totalQuestions(review.planned, results) : input.questions.length);
+  let upcoming: Promise<GeneratedQuestion | null> | undefined;
+  // Starts writing the next question as soon as it is known to be needed, so it is ready in time.
+  const prepareNext = (needed: boolean): void => {
+    if (review && needed && !upcoming) {
+      upcoming = review.next([...asked]).catch(() => null);
+    }
+  };
+  const takeNext = async (): Promise<GeneratedQuestion | undefined> => {
+    if (!review) {
+      return input.questions[asked.length];
+    }
+    if (!asksAnother(review.planned, results)) {
+      return undefined;
+    }
+    prepareNext(true);
+    view.showWriting();
+    const next = await upcoming;
+    upcoming = undefined;
+    // Closed or bypassed while it was being written: the student never saw this question.
+    return view.pollInterrupt() ? undefined : next ?? undefined;
+  };
+  // Open the file first, so the quiz lands beside it.
+  if (CODE_OPENS[firstQuestion.kind] === "start") {
+    await reveal();
   }
   const view = createQuizPanel(input.snippet, input.language ?? "", context.extensionUri, {
     index: 1,
-    total: input.questions.length,
+    total: questionTotal(),
   });
   const groupId = input.groupId ?? newDashboardCheckId();
   let failed = false;
   let questionIndex = 0;
-  for (const question of input.questions) {
+  /** Asks one question to the end. `end` is set when that also ends the session. */
+  const askQuestion = async (question: GeneratedQuestion): Promise<{ end?: boolean }> => {
     questionIndex += 1;
+    asked.push(question);
+    const result: ReviewResult = { missed: false, solved: false, score: null };
+    results.push(result);
+    if (CODE_OPENS[question.kind] === "start") {
+      await reveal();
+    }
     const checkId = newDashboardCheckId();
     const saveUnscored = async (outcome: "bypass" | "explained" | "ungraded", feedback = "") => {
       const record: AttemptRecord = {
@@ -839,21 +1049,23 @@ export async function runSession(
         judgeConfigId: record.judgeConfigId,
       });
     };
-    view.showQuestion(question, { index: questionIndex, total: input.questions.length });
+    view.showQuestion(question, { index: questionIndex, total: questionTotal() });
+    prepareNext(questionIndex < questionTotal());
     let action = await waitForQuizAction(view);
     if (action.type === "cancel") {
       await saveUnscored("ungraded", "Check closed before grading.");
       view.close();
-      return false;
+      return { end: false };
     }
     if (action.type === "bypass" || action.type === "explain") {
       await saveUnscored(action.type === "bypass" ? "bypass" : "explained");
       view.close();
-      return true;
+      return { end: true };
     }
     if (action.type !== "submit") {
-      continue;
+      return {};
     }
+    await reveal();
     let passed = false;
     let ungraded = false;
     let score = 0;
@@ -861,13 +1073,76 @@ export async function runSession(
     let missed: { text: string; evidence?: string }[] = [];
     let failMessage = FALLBACK_MISS;
     let disputed = false;
-    if (question.kind === "multiple-choice") {
-      passed = gradeMcq(question, action.selectedIndex ?? -1);
-      score = passed ? 1 : 0;
-    } else if (question.kind === "ordering") {
-      score = gradeOrdering(question, action.order ?? []);
-      passed = score >= 0.999;
-    } else if (question.kind === "debug") {
+    const eliminated: number[] = [];
+    let mcqAttempt = 0;
+    const allowedMcq = Math.max(1, (question.options?.length ?? 4) - 2);
+    let tries = 0;
+    let bestPartial = 0;
+    let criterionResults: AttemptRecord["criterionResults"];
+    /** Copies the latest grade into the review's results. A later retry can raise the score, not undo the miss. */
+    const noteResult = (): void => {
+      if (ungraded) {
+        return;
+      }
+      tries += 1;
+      if (tries === 1) {
+        result.missed = !passed;
+      }
+      if (!passed) {
+        bestPartial = Math.max(bestPartial, score);
+      }
+      result.solved = passed;
+      result.score = questionCredit(passed, tries, bestPartial);
+      if (review && asksAnother(review.planned, results)) {
+        prepareNext(true);
+      }
+    };
+    const gradeCurrent = async (current: QuizAction): Promise<void> => {
+      passed = false;
+      ungraded = false;
+      score = 0;
+      misconception = "";
+      missed = [];
+      criterionResults = undefined;
+      failMessage = FALLBACK_MISS;
+      if (question.kind === "multiple-choice") {
+        mcqAttempt += 1;
+        passed = gradeMcq(question, current.type === "submit" ? current.selectedIndex ?? -1 : -1);
+        score = passed ? 1 / mcqAttempt : 0;
+        return;
+      }
+      if (question.kind === "ordering") {
+        score = gradeOrdering(question, current.type === "submit" ? current.order ?? [] : []);
+        passed = score >= 0.999;
+        return;
+      }
+      if (question.kind === "debug") {
+        return;
+      }
+      const res = await judge({
+        context,
+        snippet: input.snippet,
+        language: input.language ?? "",
+        question,
+        studentAnswer: current.type === "submit" ? current.answer ?? "" : "",
+      });
+      if (res.kind === "decided") {
+        passed = aggregate(question.criteria, res.verdicts, getNonCriticalPassFraction()).outcome === "pass";
+        misconception = res.misconception ?? "";
+        criterionResults = mapCriterionResults(res.verdicts);
+        const applicable = res.verdicts.filter((item) => item.verdict !== "n/a");
+        score = applicable.length === 0
+          ? (passed ? 1 : 0)
+          : applicable.filter((item) => item.verdict === "pass").length / applicable.length;
+        if (!passed) {
+          failMessage = missFeedback(question, res.verdicts, res.feedback);
+        }
+      } else {
+        ungraded = true;
+        passed = false;
+      }
+    };
+    if (question.kind === "debug") {
       const plant = await beginDebug(input, input.snippet, question.buggyCode ?? "");
       if (!plant) {
         passed = false;
@@ -878,7 +1153,7 @@ export async function runSession(
           await saveUnscored(retry.type === "bypass" ? "bypass" : retry.type === "explain" ? "explained" : "ungraded");
           await restoreDebug(plant);
           view.close();
-          return retry.type !== "cancel";
+          return { end: retry.type !== "cancel" };
         }
         const graded = await gradeDebugEdit(
           context,
@@ -899,53 +1174,79 @@ export async function runSession(
         score = graded.score;
       }
     } else {
-      const res = await judge({
-        context,
-        snippet: input.snippet,
-        language: input.language ?? "",
-        question,
-        studentAnswer: action.answer ?? "",
-      });
-      if (res.kind === "decided") {
-        passed = aggregate(question.criteria, res.verdicts, getNonCriticalPassFraction()).outcome === "pass";
-        misconception = res.misconception ?? "";
-        if (!passed) {
-          failMessage = missFeedback(question, res.verdicts, res.feedback);
-        }
-      } else {
-        ungraded = true;
-        passed = false;
-      }
-      score = passed ? 1 : 0;
+      await gradeCurrent(action);
+      noteResult();
     }
-    if (!passed) {
+    while (!passed && !disputed) {
+      const mcqRetry = question.kind === "multiple-choice" && mcqAttempt < allowedMcq;
+      const canRetry = question.kind !== "debug" && (question.kind !== "multiple-choice" || mcqRetry);
+      if (question.kind === "multiple-choice") {
+        const selected = action.type === "submit" ? action.selectedIndex : undefined;
+        if (selected !== undefined && !eliminated.includes(selected)) {
+          eliminated.push(selected);
+        }
+        if (mcqRetry) {
+          view.showQuestion(question, { index: questionIndex, total: questionTotal() }, eliminated);
+        }
+      }
       view.showFeedback({
         message: ungraded
           ? "Grading failed, so this answer was not scored."
-          : missed.length > 0
-            ? missed.map((item) => item.text).join(" ")
-            : question.kind === "free-text"
-              ? failMessage
-              : "Not quite. The next question is coming, or try to remember this one.",
+          : question.kind === "multiple-choice"
+            ? "That option is not correct."
+            : missed.length > 0
+              ? missed.map((item) => item.text).join(" ")
+              : question.kind === "free-text"
+                ? failMessage
+                : "That order is not quite right. Move the steps and try again.",
         missed,
         passed: false,
         allowDispute: !ungraded,
-        allowNextQuestion: questionIndex < input.questions.length,
+        allowRetry: canRetry,
+        allowNextQuestion: review !== undefined || questionIndex < input.questions.length || !canRetry,
       });
       const follow = await waitForQuizAction(view);
       if (follow.type === "cancel") {
         failed = true;
-      } else if (follow.type === "bypass" || follow.type === "explain") {
+        action = follow;
+        break;
+      }
+      if (follow.type === "bypass" || follow.type === "explain") {
         await saveUnscored(follow.type === "bypass" ? "bypass" : "explained");
         view.close();
-        return true;
-      } else if (follow.type === "dispute" && !ungraded) {
+        return { end: true };
+      }
+      if (follow.type === "dispute" && !ungraded) {
         disputed = true;
         passed = true;
         score = 1;
+        result.missed = false;
+        result.solved = true;
+        result.score = 1;
+        break;
       }
-      if (follow.type === "cancel") {
+      if (follow.type === "submit" && canRetry) {
         action = follow;
+        if (question.kind === "debug") {
+          break;
+        }
+        await gradeCurrent(action);
+        noteResult();
+        continue;
+      }
+      break;
+    }
+    if (passed && !disputed) {
+      view.showFeedback({ message: input.recall ? "Correct!" : "Correct! The code has been accepted.", passed: true });
+      const click = await waitForResultClick(view);
+      if (click.type === "cancel") {
+        view.close();
+        return { end: false };
+      }
+      if (click.type === "bypass" || click.type === "explain") {
+        await saveUnscored(click.type === "bypass" ? "bypass" : "explained");
+        view.close();
+        return { end: true };
       }
     }
     const record: AttemptRecord = {
@@ -954,11 +1255,16 @@ export async function runSession(
       charCount: input.snippet.length,
       mode: question.kind === "multiple-choice" ? "multiple-choice" : "free-text",
       conceptTags: question.conceptTags,
+      criterionResults,
       passed,
       outcome: disputed ? "disputed" : ungraded ? "ungraded" : passed ? "pass" : "fail",
       followups: 0,
       judgeConfigId: getJudgeConfigId(),
-      score: ungraded ? undefined : score,
+      // Free text earns the same partial credit here as in the main check.
+      score: ungraded ? undefined
+        : question.kind === "free-text" && !disputed && criterionResults
+          ? gradedScore({ mode: "free-text", passed, criterionResults })
+          : score,
       source: input.source ?? "walkthrough",
       filePath: input.filePath,
       topic: input.topic,
@@ -973,7 +1279,7 @@ export async function runSession(
       conceptTags: record.conceptTags,
       filePath: record.filePath,
     });
-    const masteryAfter = ungraded ? undefined : await rememberCheck(context, record);
+    const masteryAfter = ungraded ? undefined : await rememberCheck(context, record, { schedule: !review });
     const submitted = action.type === "submit" ? action : undefined;
     const answer = question.kind === "multiple-choice" ? question.options?.[submitted?.selectedIndex ?? -1] ?? ""
       : question.kind === "ordering" ? (submitted?.order ?? []).map((i) => question.items?.[i] ?? String(i)).join(" → ")
@@ -1016,7 +1322,15 @@ export async function runSession(
     }
     if (action.type === "cancel") {
       view.close();
-      return false;
+      return { end: false };
+    }
+    return {};
+  };
+
+  for (let question: GeneratedQuestion | undefined = firstQuestion; question; question = await takeNext()) {
+    const { end } = await askQuestion(question);
+    if (end !== undefined) {
+      return end;
     }
   }
   view.close();

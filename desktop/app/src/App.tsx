@@ -142,7 +142,10 @@ export default function App() {
             key={selectedProject?.id ?? "all"}
             project={selectedProject}
             onProjectChange={setSelectedProject}
-          /> : screen === "growth" ? <GrowthScreen /> : screen === "interview" ? <InterviewScreen /> : <MapAllScreen />}
+          /> : screen === "growth" ? <GrowthScreen /> : screen === "interview" ? <InterviewScreen /> : <MapAllScreen
+            project={selectedProject}
+            onProjectChange={setSelectedProject}
+          />}
         </div>
         {!setupOpen && <div className="app-account">
           <button className="live-button" aria-current={screen === "interview" ? "page" : undefined} aria-label={interviewLocked ? "Interview, subscription required" : "Interview"} type="button" onClick={() => navigateTo("interview")}>Interview</button>

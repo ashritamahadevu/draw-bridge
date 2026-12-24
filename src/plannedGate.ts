@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import { checkShapeFor, planForEdits, reviewTargets } from "./heldReview";
 import { readLearnerPreferences, saveCheckPreset } from "./learnerPrefs";
+import { targetFor } from "./memory/reviewTarget";
 import { chooseCheckPreset } from "./quizPanel";
 import { beginQuestion, runComprehensionGate, type GateMeta } from "./quiz";
 
@@ -101,6 +102,7 @@ export async function runPlannedGate(
       shape: shape === "chunks" ? "chunk" : "general",
       groupId,
       topic: chunks[index]?.unit ?? meta.topic,
+      target: targetFor(chunks[index]?.fact, meta.filePath),
       range,
       progress: { index: index + 1, total: targets.length },
     });

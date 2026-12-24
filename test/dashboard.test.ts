@@ -9,14 +9,16 @@ import { startDashboardBackend } from "../desktop/backend/server";
 import { DashboardOutbox } from "../src/dashboard/outbox";
 import { isCommitEvent, isReviewEvent, localEndpoint, type ReviewEvent } from "../src/dashboard/protocol";
 import { recordMastery, recordReview, registerDashboardSync } from "../src/dashboard/service";
-import { parseRecallTopic, recallUri } from "../src/dashboard/recallLink";
+import { parseEditorScheme, parseRecallCardId, parseRecallTopic, recallUri } from "../src/dashboard/recallLink";
 import { weekKey } from "../src/dashboard/rank";
 import { settings, panels, resetStub, window as vscodeWindow, Position } from "./network/vscodeStub";
 import { fakeContext, MCQ_QUESTION, FREE_TEXT_QUESTION, judgeJson } from "./network/harness";
 import { clearQuestionCache } from "../src/llm";
 import { runComprehensionGate, runSession } from "../src/quiz";
 import { getStats } from "../src/store";
+import { batchKeepThreshold, batchMeetsThreshold, topicOf } from "../src/agentGuard";
 import type { GeneratedQuestion } from "../src/types";
+import type { CodeChunk } from "../src/heldReview";
 
 const token = "a".repeat(64);
 const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
@@ -340,6 +342,8 @@ test("ordinary quiz captures scores, walkthrough bypass is unscored, and new que
   await wait(() => panels.length === 1); panels[0].fromWebview({ type: "ready" });
   await wait(() => panels[0].questions().length === 1);
   panels[0].fromWebview({ type: "submit", selectedIndex: 1 });
+  await wait(() => panels[0].feedback().some(item => (item as { passed?: boolean }).passed === true));
+  panels[0].fromWebview({ type: "next_question" });
   assert.equal(await gate, true);
   const session = runSession(context as never, { snippet: "return 6;", questions: [MCQ_QUESTION as GeneratedQuestion] });
   await wait(() => panels.length === 2); panels[1].fromWebview({ type: "ready" });
@@ -366,6 +370,8 @@ test("ordinary quiz captures scores, walkthrough bypass is unscored, and new que
   panels[2].fromWebview({ type: "next_question" });
   await wait(() => panels[2].questions().length === 2);
   panels[2].fromWebview({ type: "submit", selectedIndex: 1 });
+  await wait(() => panels[2].feedback().some(item => (item as { passed?: boolean }).passed === true));
+  panels[2].fromWebview({ type: "next_question" });
   assert.equal(await followupGate, true);
   await box.flush(async () => ({ endpoint: f.backend.endpoint, token }));
   const history = f.backend.database.history(); assert.equal(history.length, 4);
@@ -503,9 +509,8 @@ for (const [question, submit, expectedScore] of [
     await waitUntil(() => panels.length === 1); panels[0].fromWebview({ type: "ready" });
     await waitUntil(() => panels[0].questions().length === 1); panels[0].fromWebview(submit);
     if (question.kind === "multiple-choice") {
-      await waitUntil(() => panels[0].questions().length === 2);
-      assert.deepEqual((panels[0].questions()[1] as { eliminated?: number[] }).eliminated, [0]);
-      assert.equal(panels[0].feedback().length, 0);
+      await waitUntil(() => panels[0].feedback().length > 0);
+      assert.deepEqual((panels[0].questions().at(-1) as { eliminated?: number[] }).eliminated, [0]);
     } else {
       await waitUntil(() => panels[0].feedback().length > 0);
       panels[0].fromWebview({ type: "next_question" });
@@ -516,11 +521,15 @@ for (const [question, submit, expectedScore] of [
       assert.equal(failed[0].outcome, "fail"); assert.equal(failed[0].score, expectedScore);
     }
     if (editor) assert.equal(editor.document.getText(), original);
-    panels[0].fromWebview({ type: "submit", selectedIndex: 1 }); assert.equal(await gate, true);
+    panels[0].fromWebview({ type: "submit", selectedIndex: 1 });
+    await waitUntil(() => panels[0].feedback().some(item => (item as { passed?: boolean }).passed === true));
+    panels[0].fromWebview({ type: "next_question" });
+    assert.equal(await gate, true);
     await f.sync(); const history = f.backend.database.history();
     if (question.kind === "multiple-choice") {
       assert.equal(history.length, 1);
       assert.equal(history[0].outcome, "pass");
+      assert.equal(history[0].score, 0.5);
       assert.equal(getStats(f.context as never).passRate, 1);
     } else {
       assert.equal(history.length, 2);
@@ -576,7 +585,10 @@ test("unavailable grading followed by a successful retry keeps distinct, consist
   const [ungraded] = f.backend.database.history();
   assert.equal(ungraded.outcome, "ungraded"); assert.equal(ungraded.score, null);
   assert.equal(f.context.store.get("comprehensionGuard.conceptMastery"), undefined);
-  gradingAvailable = true; panels[0].fromWebview(submit); assert.equal(await gate, true);
+  gradingAvailable = true; panels[0].fromWebview(submit);
+  await waitUntil(() => panels[0].feedback().some(item => (item as { passed?: boolean }).passed === true));
+  panels[0].fromWebview({ type: "next_question" });
+  assert.equal(await gate, true);
   await f.sync(); const history = f.backend.database.history(); assert.equal(history.length, 2);
   assert.equal(history[0].outcome, "pass"); assert.notEqual(history[0].eventId, ungraded.eventId);
   assert.equal((await f.box.quarantined()).length, 0);
@@ -613,6 +625,8 @@ test("failed follow-up generation leaves the wrong answer unrecorded", async t =
   assert.equal(f.backend.database.history().length, 1);
   assert.equal(f.backend.database.history()[0].outcome, "fail");
   panels[0].fromWebview({ type: "submit", selectedIndex: 1 });
+  await waitUntil(() => panels[0].feedback().some(item => (item as { passed?: boolean }).passed === true));
+  panels[0].fromWebview({ type: "next_question" });
   assert.equal(await gate, true);
 });
 
@@ -809,9 +823,112 @@ test("setup can be saved before the extension connects and keys stay out of the 
   assert.equal((await fs.readFile(keyFile, "utf8")).includes("sk-test-setup-key"), true);
 });
 
-test("recall links keep the topic and reject an empty one", () => {
+test("a spaced-review multiple-choice miss keeps the struck option and scores the retry", async t => {
+  const f = await captureFixture(t, MCQ_QUESTION as GeneratedQuestion);
+  const session = runSession(f.context as never, {
+    snippet: original, filePath: "/project/app.ts", questions: [MCQ_QUESTION as GeneratedQuestion],
+    source: "recall", recall: true, topic: "src/app.ts:total",
+  });
+  await waitUntil(() => panels.length === 1); panels[0].fromWebview({ type: "ready" });
+  await waitUntil(() => panels[0].questions().length === 1);
+  panels[0].fromWebview({ type: "submit", selectedIndex: 0 });
+  await waitUntil(() => panels[0].questions().length === 2);
+  assert.deepEqual((panels[0].questions().at(-1) as { eliminated?: number[] }).eliminated, [0]);
+  assert.equal(panels[0].feedback().some(item => String((item as { message?: string }).message ?? "").includes("next question is coming")), false);
+  panels[0].fromWebview({ type: "submit", selectedIndex: 1 });
+  await waitUntil(() => panels[0].feedback().some(item => (item as { passed?: boolean }).passed === true));
+  panels[0].fromWebview({ type: "next_question" });
+  assert.equal(await session, true);
+  await f.sync();
+  const [row] = f.backend.database.history();
+  assert.equal(row.outcome, "pass");
+  assert.equal(row.score, 0.5);
+  assert.equal(row.source, "recall");
+});
+
+test("a three-option multiple-choice miss is a fail with score 0", async t => {
+  const question = { ...MCQ_QUESTION, options: ["5", "6", "123"] } as GeneratedQuestion;
+  const f = await captureFixture(t, question);
+  const gate = runComprehensionGate(original, f.context as never, "javascript", { source: "agent", filePath: "/project/app.ts" });
+  await waitUntil(() => panels.length === 1); panels[0].fromWebview({ type: "ready" });
+  await waitUntil(() => panels[0].questions().length === 1);
+  panels[0].fromWebview({ type: "submit", selectedIndex: 0 });
+  await waitUntil(() => panels[0].feedback().some(item => (item as { allowRetry?: boolean }).allowRetry === false));
+  panels[0].fromWebview({ type: "next_question" });
+  assert.equal(await gate, false);
+  await f.sync();
+  const [row] = f.backend.database.history();
+  assert.equal(row.outcome, "fail");
+  assert.equal(row.score, 0);
+});
+
+test("batch keep uses 50, 70, and 100 percent by strictness, and 50 when unset", () => {
+  assert.equal(batchKeepThreshold(undefined, true), 0.5);
+  assert.equal(batchKeepThreshold("lenient", true), 0.5);
+  assert.equal(batchKeepThreshold("standard", true), 0.7);
+  assert.equal(batchKeepThreshold("strict", true), 1);
+  assert.equal(batchKeepThreshold("standard", false), 0.5);
+  assert.equal(batchMeetsThreshold(5, 9, undefined, true), true);
+  assert.equal(batchMeetsThreshold(4, 9, undefined, true), false);
+  assert.equal(batchMeetsThreshold(7, 9, "standard", true), true);
+  assert.equal(batchMeetsThreshold(6, 9, "standard", true), false);
+  assert.equal(batchMeetsThreshold(8, 9, "strict", true), false);
+  assert.equal(batchMeetsThreshold(9, 9, "strict", true), true);
+});
+
+test("map filters by project and hides leftover sample files", async t => {
+  const f = await fixture(t);
+  const now = Date.UTC(2026, 2, 1);
+  const file = (path: string, project: { id: string; name: string }, installationId = "test-install") => ({
+    schemaVersion: 1 as const, type: "file.updated" as const, eventId: "file-" + project.id + "-" + path, installationId,
+    occurredAt: now, path, concepts: ["control-flow"], topic: path, passed: true, aiWritten: true, core: true,
+    complexity: 1, centrality: 0.5, updatedAt: now, project,
+  });
+  f.backend.database.insert(file("src/app.ts", { id: "project-a", name: "Alpha" }));
+  f.backend.database.insert(file("src/app.ts", { id: "project-b", name: "Beta" }));
+  f.backend.database.insert(file("src/server.ts", { id: "sample", name: "Course app" }, "sample-course"));
+  const legacy = {
+    schemaVersion: 1 as const, type: "file.updated" as const, eventId: "file-legacy", installationId: "test-install",
+    occurredAt: now, path: "src/hands.py", concepts: ["control-flow"], topic: "hands", passed: true, aiWritten: true, core: true,
+    complexity: 1, centrality: 0.5, updatedAt: now,
+  };
+  f.backend.database.insert(legacy);
+  const review = event("pass", 1);
+  review.eventId = "review-hands";
+  review.filePath = "src/hands.py";
+  review.project = { id: "project-b", name: "Beta" };
+  f.backend.database.insert(review);
+  const all = f.backend.database.map(now);
+  assert.equal(all.files.some(row => row.path === "src/server.ts"), false);
+  assert.equal(all.files.filter(row => row.path === "src/app.ts").length, 2);
+  const beta = f.backend.database.map(now, "project-b");
+  assert.deepEqual(beta.files.map(row => row.path).sort(), ["src/app.ts", "src/hands.py"]);
+  assert.equal(beta.files.every(row => row.projectId === "project-b"), true);
+  const alpha = await (await f.request("/v1/map?projectId=project-a")).json() as { files: { path: string; projectId: string }[]; projectId: string };
+  assert.equal(alpha.projectId, "project-a");
+  assert.deepEqual(alpha.files.map(row => row.path), ["src/app.ts"]);
+});
+
+test("each chunk keeps a distinct recall topic", () => {
+  const chunk = (unit: string, signature: string): CodeChunk => ({
+    filePath: "src/app.ts",
+    unit,
+    code: "function " + unit + "() {}",
+    startLine: 1,
+    endLine: 2,
+    fact: { signature } as CodeChunk["fact"],
+  });
+  assert.notEqual(topicOf(chunk("add", "add(a, b)")), topicOf(chunk("total", "total(xs)")));
+});
+
+test("recall links carry the card and older topic links still parse", () => {
   assert.equal(parseRecallTopic("  binary search "), "binary search");
   assert.equal(parseRecallTopic(""), null);
   assert.equal(parseRecallTopic("a\nb"), null);
-  assert.equal(recallUri("trees", "cursor"), "cursor://comprehension-guard.comprehension-guard/recall?topic=trees");
+  const cardId = "a".repeat(32);
+  assert.equal(recallUri(cardId, "cursor"), "cursor://comprehension-guard.comprehension-guard/recall?card=" + cardId);
+  assert.throws(() => recallUri("trees", "cursor"));
+  assert.equal(parseRecallCardId(cardId + "&x=1"), null);
+  assert.equal(parseEditorScheme("vscode"), "vscode");
+  assert.equal(parseEditorScheme("file"), null);
 });

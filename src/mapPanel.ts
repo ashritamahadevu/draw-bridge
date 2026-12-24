@@ -1,6 +1,14 @@
 import * as vscode from "vscode";
 import { getCards, getFileKnowledge, getMastery } from "./memory/remember";
+import { absolutePathOf } from "./memory/reviewTarget";
 import { fileUnderstanding } from "./memory/understanding";
+import type { RecallCard } from "./types";
+
+/** Windows paths differ in drive-letter case depending on who reports them. */
+function fileKey(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
 
 export function showUnderstandingMap(): void {
   const panel = vscode.window.createWebviewPanel(
@@ -13,10 +21,16 @@ export function showUnderstandingMap(): void {
 }
 
 export function showUnderstandingMapFor(context: vscode.ExtensionContext): void {
+  const byFile = new Map<string, RecallCard[]>();
+  for (const card of getCards(context)) {
+    if (!card.target || card.retired) continue;
+    const key = fileKey(absolutePathOf(card.target));
+    byFile.set(key, [...(byFile.get(key) ?? []), card]);
+  }
   const rows = fileUnderstanding(
     getFileKnowledge(context),
     getMastery(context),
-    getCards(context),
+    (file) => byFile.get(fileKey(file.path)) ?? [],
     Date.now(),
   );
   const panel = vscode.window.createWebviewPanel(

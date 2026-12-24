@@ -4,7 +4,7 @@ import { test } from "node:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as os from "node:os";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { generateKeyPairSync } from "node:crypto";
 import { startDashboardBackend } from "../desktop/backend/server";
 import { signEntitlement } from "../src/license/jwt";
@@ -57,7 +57,7 @@ function file(filePath: string, concept: string, topic: string): FileEvent {
 
 function card(concept: string, topic: string, dueAt: number): RecallEvent {
   return {
-    ...envelope("recall.updated"), type: "recall.updated", concept, topic, ease: 2.4, intervalDays: 1,
+    ...envelope("recall.updated"), type: "recall.updated", concept, topic, cardId: createHash("sha256").update(topic).digest("hex").slice(0, 32), ease: 2.4, intervalDays: 1,
     repetitions: 2, dueAt, stability: 4, difficulty: 5, lastReview: Date.now() - 86400000,
   };
 }

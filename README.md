@@ -114,20 +114,22 @@ The command copies `hook/notify.js` to `~/.comprehension-guard/notify.js` and me
 
 | Agent | Config file | What it listens for |
 | --- | --- | --- |
-| Claude Code | `~/.claude/settings.json` | `PreToolUse` snapshots the file, then `PostToolUse` on `Edit`, `Write`, `NotebookEdit`, and `MultiEdit` notifies the extension |
+| Claude Code | `~/.claude/settings.json` | `PreToolUse` snapshots the file, then `PostToolUse` on `Edit`, `Write`, `NotebookEdit`, and `MultiEdit` notifies the extension. `Bash` and `PowerShell` report when a command starts and ends, including with `PostToolUseFailure` |
 | Codex | `~/.codex/hooks.json` | Same pair of hooks for `apply_patch` (also matched as Edit/Write). Open `/hooks` in Codex and trust the comprehension-guard hook |
-| Cursor agent (`cursor agent` or `agent`) | `.cursor/hooks.json` in this repo, and `~/.cursor/hooks.json` from the install command | `afterFileEdit` runs `node hook/notify.js`. Trust the folder when Cursor asks. The Cursor app has to be open with this extension running so the quiz can appear |
+| Cursor agent (`cursor agent` or `agent`) | `.cursor/hooks.json` in this repo, and `~/.cursor/hooks.json` from the install command | `afterFileEdit` runs `node hook/notify.js`. `preToolUse`, `postToolUse`, and `postToolUseFailure` report when a `Shell` command starts and ends. Trust the folder when Cursor asks. The Cursor app has to be open with this extension running so the quiz can appear |
 | Gemini CLI | `~/.gemini/settings.json` | `BeforeTool` snapshots the file and can pause `write_file` and `replace`. `AfterTool` notifies the extension. Shell commands are not paused. This is the `gemini` command, not Gemini inside another chat app |
 | Copilot CLI | `~/.copilot/hooks/comprehension-guard.json` | `PreToolUse` and `PostToolUse` on `Edit` and `Write`. Shell is not paused |
 | Droid | `~/.factory/hooks.json` | `PreToolUse` and `PostToolUse` on `Create`, `Edit`, and `ApplyPatch`. `Execute` is not paused |
 | Goose | `~/.agents/plugins/comprehension-guard/` | `PreToolUse` and `PostToolUse` on `write` and `edit`. A denied call is a policy block, so Goose may tell the model not to retry that same call |
-| Antigravity | `~/.gemini/config/hooks.json` | `PreToolUse` and `PostToolUse` on `write_to_file`, `replace_file_content`, and `multi_replace_file_content`. `run_command` is not paused |
+| Antigravity | `~/.gemini/config/hooks.json` | `PreToolUse` and `PostToolUse` on `write_file`, `edit_file`, and `run_command`, plus the older names `write_to_file`, `replace_file_content`, and `multi_replace_file_content`. `run_command` is not paused |
 
 The notifier needs Node.js on your PATH (Node 20+, the same requirement as building this extension). It always exits successfully and prints nothing, so the agent is not blocked and is not asked to judge the quiz. Re-run the install command after you upgrade the extension or switch Node installs (for example nvm).
 
 What you should see: ask the agent to edit a source file with a change of at least `comprehensionGuard.charThreshold` characters (200 by default). The generated code stays in the quiz, not in the file, and the file stays locked. A correct answer or **Bypass** writes that code into the file. Closing or failing leaves the file without it.
 
 If the editor was not running, the event waits in `~/.comprehension-guard/inbox` for about three minutes and is picked up when the extension activates.
+
+Files written by a terminal command are found by watching the workspace while the command runs, and are checked when it ends. A command that never reports its end stops counting after 30 minutes. When the extension starts, it records the source files in the workspace so a failed check can put them back. If it has no earlier copy of a file, such as one over 400,000 characters, it skips the check instead of risking the file. A failed check moves a file the agent created to the trash.
 
 Without hooks, there is a narrower fallback for files you already have open. A large change that arrives from disk, and that is not a single insertion in the editor you are typing in, raises the same quiz. More than three files changing at once (a git checkout or pull) does not, so branch switches stay quiet. Hooks are what cover files that are not open.
 

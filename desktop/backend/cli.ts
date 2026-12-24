@@ -15,12 +15,9 @@ async function main() {
     token = randomBytes(32).toString("hex");
     await fs.writeFile(tokenPath, token, { mode: 0o600, flag: "wx" });
   }
-  const port = Number(process.env.DRAWBRIDGE_PORT ?? 43821);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid DRAWBRIDGE_PORT");
-  const backend = await startDashboardBackend({
-    databasePath: path.join(directory, "dashboard.sqlite"), token, port,
-    demoScenarios: process.env.DRAWBRIDGE_DEMO_SCENARIOS === "1",
-  });
+  const preferred = Number(process.env.DRAWBRIDGE_PORT ?? 43821);
+  if (!Number.isInteger(preferred) || preferred < 1 || preferred > 65535) throw new Error("Invalid DRAWBRIDGE_PORT");
+  const backend = await startOnPort(path.join(directory, "dashboard.sqlite"), token, preferred, process.env.DRAWBRIDGE_PORT !== undefined);
   const boundPort = new URL(backend.endpoint).port;
   await fs.writeFile(path.join(directory, "backend-port"), boundPort, { mode: 0o600 });
   console.log("Dashboard backend: " + backend.endpoint);
@@ -30,4 +27,22 @@ async function main() {
   const stop = () => { if (!closing) { closing = true; void backend.close().catch(() => { process.exitCode = 1; }); } };
   process.on("SIGINT", stop); process.on("SIGTERM", stop);
 }
+async function startOnPort(databasePath: string, token: string, preferred: number, fixed: boolean) {
+  const last = fixed ? preferred : Math.min(65535, preferred + 19);
+  let lastError: unknown;
+  for (let port = preferred; port <= last; port++) {
+    try {
+      return await startDashboardBackend({
+        databasePath, token, port,
+        demoScenarios: process.env.DRAWBRIDGE_DEMO_SCENARIOS === "1",
+      });
+    } catch (e) {
+      lastError = e;
+      const busy = e instanceof Error && "code" in e && (e as NodeJS.ErrnoException).code === "EADDRINUSE";
+      if (!busy || fixed) throw e;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Could not start dashboard");
+}
+
 void main().catch(e => { console.error(e instanceof Error ? e.message : "Could not start dashboard"); process.exitCode = 1; });

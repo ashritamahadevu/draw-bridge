@@ -23,6 +23,8 @@ export type UnitKind = "function" | "method" | "class";
 /** One function, method, or class the analyzer found. */
 export type UnitFact = {
   unit: string;
+  /** Names of the units that enclose this one, outermost first, joined by dots. Absent at the top level. */
+  owner?: string;
   file: string;
   language: string;
   kind: UnitKind;
