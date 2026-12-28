@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { discountJudgeScore, nextElo, nextMastery, DEFAULT_BKT, MCQ_GUESS } from "../src/memory/bkt";
+import { discountJudgeScore, graderErrors, masteryAfterCheck, nextElo, nextMastery, DEFAULT_BKT, MCQ_GUESS } from "../src/memory/bkt";
 import { advanceCard, isDue, newCard, retrievability, reviewCard } from "../src/memory/scheduler";
 import { asksAnother, plannedQuestions, questionCredit, reviewOutcome, totalQuestions, type ReviewResult } from "../src/memory/reviewBudget";
 import { chunkSource, extractSymbols } from "../src/memory/symbols";
@@ -22,6 +22,26 @@ test("a correct answer raises BKT mastery and a later miss does not wipe it", ()
   const afterSlip = nextMastery(high, 0, { ...DEFAULT_BKT, guess: MCQ_GUESS });
   assert.ok(afterSlip < high);
   assert.ok(afterSlip > afterCorrect);
+});
+
+test("a graded pass never lowers mastery, and an uncertain grade moves it less", () => {
+  const scoreFor = (goal: "trace" | "purpose" | "tradeoff", passed: boolean) => {
+    const { falseFail, falsePass } = graderErrors(goal);
+    return discountJudgeScore(passed, falseFail, falsePass);
+  };
+  const after = (prior: number, goal: "trace" | "purpose" | "tradeoff", passed: boolean) =>
+    masteryAfterCheck(prior, scoreFor(goal, passed), { passed, multipleChoice: false });
+  for (const goal of ["trace", "purpose", "tradeoff"] as const) {
+    assert.ok(scoreFor(goal, true) >= 0.6, goal);
+    for (const prior of [0.2, 0.5, 0.8, 0.9, 0.99]) {
+      assert.ok(after(prior, goal, true) >= prior, goal + " pass at " + prior);
+    }
+    assert.ok(after(0.8, goal, false) < 0.8, goal);
+  }
+  assert.ok(after(0.3, "tradeoff", true) < after(0.3, "trace", true));
+  assert.ok(after(0.8, "tradeoff", false) > after(0.8, "trace", false));
+  // A multiple-choice pass on the last try is weak evidence, and still counts as such.
+  assert.ok(masteryAfterCheck(0.95, 0.5, { passed: true, multipleChoice: true }) < 0.95);
 });
 
 test("free-response pass is discounted below 1", () => {
@@ -196,6 +216,12 @@ test("a miss adds one follow-up, and two misses in a row end the review", () => 
   assert.deepEqual(reviewOutcome([right]), { outcome: "remembered", score: 1 });
   assert.equal(reviewOutcome([{ missed: false, solved: false, score: null }]), undefined);
   assert.equal(reviewOutcome([]), undefined);
+  const openMiss = { ...wrong, open: true };
+  assert.deepEqual(reviewOutcome([openMiss, right]), { outcome: "slipped", score: 0.5 });
+  assert.equal(reviewOutcome([openMiss])!.outcome, "forgot");
+  assert.equal(reviewOutcome([openMiss, wrong])!.outcome, "forgot");
+  assert.equal(reviewOutcome([openMiss, { ...right, open: true }])!.outcome, "forgot", "another open question settles nothing");
+  assert.equal(reviewOutcome([right, openMiss])!.outcome, "forgot", "an earlier answer does not settle a later miss");
 });
 
 test("similar code embeds closer than unrelated text", () => {

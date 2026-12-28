@@ -188,6 +188,24 @@ test("strict or a nearby exam forces a fragment-sized chunk check", () => {
   assert.equal(checkShapeFor({ preset: "quick", examDate: "2026-01-10", now }), "chunks");
 });
 
+test("a changed function keeps its line in the full file", async () => {
+  const previous = "const ready = true;\n\nfunction shouldQuit(key) {\n  if (key === \"q\") return true;\n  return false;\n}\n";
+  const next = "const ready = true;\nconst QUIT = \"quit\";\n\nfunction shouldQuit(key) {\n  if (key === QUIT) return true;\n  return false;\n}\n";
+  const snippet = "function shouldQuit(key) {\n  if (key === QUIT) return true;\n  return false;\n}";
+  const planned = await planForEdits([{
+    agent: "cursor",
+    filePath: "/ws/camera.js",
+    snippet,
+    hunks: [{ oldText: "function shouldQuit(key) {\n  if (key === \"q\") return true;\n  return false;\n}", newText: snippet }],
+    next,
+    restore: { previous, next },
+  }], { preset: "standard" });
+  const chunk = planned.chunks.find((item) => item.unit === "shouldQuit");
+  assert.ok(chunk);
+  assert.equal(chunk.startLine, 4);
+  assert.equal(chunk.code.includes("QUIT"), true);
+});
+
 test("a function tree-sitter scores at zero does not add a question", async () => {
   const planned = await planForEdits([edit("/ws/b.js", SECOND)], { preset: "standard" });
   assert.equal(planned.sawUnits, true);

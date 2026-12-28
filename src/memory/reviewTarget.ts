@@ -108,7 +108,14 @@ export function matchUnit(units: readonly UnitFact[], target: ReviewTarget): Uni
 }
 
 export type Located =
-  | { kind: "found"; fact: UnitFact; target: ReviewTarget; absolutePath: string }
+  | {
+      kind: "found";
+      fact: UnitFact;
+      /** Every unit in the same file, which shows how the function is used. */
+      units: UnitFact[];
+      target: ReviewTarget;
+      absolutePath: string;
+    }
   /** The function is no longer in the project. */
   | { kind: "gone" }
   /** The file could not be read well enough to say, so the card is left alone. */
@@ -128,7 +135,7 @@ export async function locate(target: ReviewTarget): Promise<Located> {
       const analysis = await analyzeFile(original, text);
       const fact = matchUnit(analysis.units, target);
       if (fact) {
-        return found(fact, project, original);
+        return found(fact, analysis.units, project, original);
       }
       // The name is still there: a half-typed edit, or two functions that now look alike.
       if (analysis.language === null || mentions(text, target.unit)) {
@@ -143,9 +150,9 @@ export async function locate(target: ReviewTarget): Promise<Located> {
 
 type Project = { uri: string; name: string; root: string };
 
-function found(fact: UnitFact, project: Project, absolutePath: string): Located {
+function found(fact: UnitFact, units: UnitFact[], project: Project, absolutePath: string): Located {
   const target = describeTarget(fact, project, absolutePath);
-  return target ? { kind: "found", fact, target, absolutePath } : { kind: "unknown" };
+  return target ? { kind: "found", fact, units, target, absolutePath } : { kind: "unknown" };
 }
 
 function mentions(text: string, name: string): boolean {
@@ -159,7 +166,7 @@ async function searchProject(target: ReviewTarget, project: Project, original: s
     SKIPPED_FOLDERS,
     SEARCH_LIMIT,
   );
-  const matches: { fact: UnitFact; file: string }[] = [];
+  const matches: { fact: UnitFact; units: UnitFact[]; file: string }[] = [];
   for (const file of files) {
     if (file.fsPath === original) {
       continue;
@@ -180,13 +187,13 @@ async function searchProject(target: ReviewTarget, project: Project, original: s
         && (fact.owner ?? "") === (target.owner ?? "")
         && fact.signature === target.signature
       ) {
-        matches.push({ fact, file: file.fsPath });
+        matches.push({ fact, units: analysis.units, file: file.fsPath });
       }
     }
   }
   const match = only(matches);
   if (match) {
-    return found(match.fact, project, match.file);
+    return found(match.fact, match.units, project, match.file);
   }
   // Several candidates, or more files than were searched, is not proof that it is gone.
   return matches.length > 1 || files.length >= SEARCH_LIMIT ? { kind: "unknown" } : { kind: "gone" };

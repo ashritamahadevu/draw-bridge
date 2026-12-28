@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { GOAL_LABELS } from "./goalLabels";
 import type { GeneratedQuestion } from "./types";
 
 export type SubmitPayload = { answer?: string; selectedIndex?: number; order?: number[] };
@@ -12,6 +13,8 @@ export type QuizAction =
   | { type: "next_question" };
 
 export type QuizView = {
+  /** Where the quiz is now. The student can drag it to another column. */
+  column(): vscode.ViewColumn | undefined;
   showQuestion(question: GeneratedQuestion, progress?: { index: number; total: number }, eliminated?: number[]): void;
   /** Shown while the model writes another question. */
   showWriting(): void;
@@ -27,6 +30,8 @@ export type QuizView = {
     allowNextQuestion?: boolean;
     /** Whether the incorrect screen can return to the same question. Defaults to true. */
     allowRetry?: boolean;
+    /** Missed questions and what the answer was. Only sent once the check is decided. */
+    explanations?: { question: string; text: string }[];
   }): void;
   waitForSubmit(): Promise<QuizAction>;
   /** Bypass or close that arrived while grading was in flight. Leaves submits queued. */
@@ -289,6 +294,12 @@ function getWebviewHtml(
       flex-direction: column;
       animation: q2-card-enter 380ms ease-out both;
     }
+    .q-goal {
+      margin: 0 0 6px;
+      font-size: 0.85em;
+      font-weight: 600;
+      color: #74ab7b;
+    }
     .question-text {
       margin: 0 0 16px;
       font-weight: 600;
@@ -453,7 +464,7 @@ function getWebviewHtml(
     /* Result stack layout */
     .result-stack {
       display: flex;
-      width: 200px;
+      width: min(100%, 420px);
       flex-direction: column;
       align-items: center;
       margin-inline: auto;
@@ -535,6 +546,24 @@ function getWebviewHtml(
       font-weight: 600;
       color: rgba(255,255,255,0.9);
     }
+
+    /* What the missed questions were about, once the check is decided */
+    .result-explanations {
+      width: 100%;
+      margin-top: 16px;
+      padding: 12px 16px;
+      border: 1px solid rgba(116,171,123,0.35);
+      border-radius: 12px;
+      color: #d6e6d8;
+      font-size: 12px;
+      line-height: 1.5;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+    .result-explanations.hidden { display: none; }
+    .result-explanations p { margin: 0; white-space: pre-wrap; }
+    .result-explanations .explained-question { font-weight: 600; margin-bottom: 4px; }
+    .result-explanations .explained-text + .explained-question { margin-top: 12px; }
 
     /* Next question button on incorrect result */
     .result-next-q-btn {
@@ -969,6 +998,7 @@ function getWebviewHtml(
     </div>
 
     <div class="question-card">
+      <p id="q-goal" class="q-goal hidden"></p>
       <p id="question-text" class="question-text"></p>
       <div id="answer-area" class="answer-area"></div>
       <button type="button" class="submit-pill" id="submit-btn" aria-label="Submit answer">
@@ -994,6 +1024,7 @@ function getWebviewHtml(
       <div class="result-message bubble-correct" id="bubble-correct" aria-live="polite">
         <p id="bubble-correct-text"></p>
       </div>
+      <div class="result-explanations hidden" id="correct-explanations"></div>
       <button type="button" class="result-lower-arrow hidden" id="result-continue-btn">
         <img src="${uris.arrowDown}" width="55" height="27" alt="" aria-hidden="true">
       </button>
@@ -1011,6 +1042,7 @@ function getWebviewHtml(
         <ul id="bubble-missed" class="bubble-missed hidden"></ul>
         <p id="bubble-correct-option" class="bubble-correct-option hidden"></p>
       </div>
+      <div class="result-explanations hidden" id="incorrect-explanations"></div>
       <button type="button" class="result-lower-arrow" id="try-again-btn">
         <img src="${uris.arrowDownRed}" width="55" height="27" alt="" aria-hidden="true">
       </button>
@@ -1051,6 +1083,7 @@ function getWebviewHtml(
   var qLabelEl          = document.getElementById("q-label");
   var progressEl        = document.getElementById("progress-dots");
   var questionTextEl    = document.getElementById("question-text");
+  var qGoalEl           = document.getElementById("q-goal");
   var answerAreaEl      = document.getElementById("answer-area");
   var submitBtn         = document.getElementById("submit-btn");
   var explainBtn        = document.getElementById("explain-btn");
@@ -1233,10 +1266,13 @@ function getWebviewHtml(
       questionTotal = payload.progressTotal;
     }
     qLabelEl.textContent = "Question " + questionNum + " of " + questionTotal;
+    qGoalEl.textContent = payload.goalLabel || "";
+    qGoalEl.classList.toggle("hidden", !payload.goalLabel);
     renderDots(questionNum, questionTotal);
     validationMsgEl.textContent = "";
     setGoblinState(URI_SLEEP, true);
     questionTextEl.textContent = payload.questionText || "";
+    lastAnswer = "";
     renderAnswerArea(payload.kind || "free-text", payload);
     showScreen("screen-question");
   }
@@ -1248,6 +1284,21 @@ function getWebviewHtml(
    *  passed === false   → incorrect result screen
    *  else               → inline validation on question screen
    * ──────────────────────────────────────────────────────────────────── */
+  function fillExplanations(id, explanations) {
+    var box = document.getElementById(id);
+    var items = Array.isArray(explanations) ? explanations : [];
+    box.textContent = "";
+    items.forEach(function (item) {
+      var asked = document.createElement("p");
+      asked.className = "explained-question"; asked.textContent = item.question || "";
+      var text = document.createElement("p");
+      text.className = "explained-text"; text.textContent = item.text || "";
+      box.appendChild(asked);
+      box.appendChild(text);
+    });
+    box.classList.toggle("hidden", items.length === 0);
+  }
+
   function showFeedback(payload) {
 
     /* Explanation screen */
@@ -1265,11 +1316,9 @@ function getWebviewHtml(
         expAnswerLblEl.classList.add("hidden");
         expAnswerBlkEl.classList.add("hidden");
       }
-      if (payload.allowNextQuestion) {
-        expNextBtn.classList.remove("hidden");
-      } else {
-        expNextBtn.classList.add("hidden");
-      }
+      expNextBtn.classList.remove("hidden");
+      expNextBtn.dataset.followUp = payload.allowNextQuestion ? "1" : "0";
+      expNextBtn.textContent = payload.allowNextQuestion ? "Next Question" : "Done";
       showScreen("screen-explanation");
       return;
     }
@@ -1277,6 +1326,7 @@ function getWebviewHtml(
     /* Correct result screen */
     if (payload.passed === true) {
       bubbleCorrectText.textContent = payload.message || "";
+      fillExplanations("correct-explanations", payload.explanations);
       resultContinueBtn.classList.remove("hidden");
       retriggerAnimation(document.getElementById("goblin-correct-img"), "correct-reveal");
       validationMsgEl.textContent = "";
@@ -1287,6 +1337,7 @@ function getWebviewHtml(
     /* Incorrect result screen */
     if (payload.passed === false) {
       bubbleIncorrectText.textContent = payload.message || "";
+      fillExplanations("incorrect-explanations", payload.explanations);
       bubbleMissedEl.innerHTML = "";
       if (Array.isArray(payload.missed) && payload.missed.length > 0) {
         bubbleMissedEl.classList.remove("hidden");
@@ -1429,7 +1480,7 @@ function getWebviewHtml(
     var checked = answerAreaEl.querySelector('input[name="mcq"]:checked');
     if (checked) { checked.checked = false; }
     var ta = document.getElementById("answer-input");
-    if (ta) { ta.value = ""; }
+    if (ta) { ta.value = lastAnswer; }
     validationMsgEl.textContent = "";
     if (submitBtn) submitBtn.disabled = false;
     setGoblinState(URI_SLEEP, true);
@@ -1441,6 +1492,7 @@ function getWebviewHtml(
   });
 
   resultNextQBtn.addEventListener("click", function () {
+    showWritingScreen();
     vscode.postMessage({ type: "next_question" });
   });
 
@@ -1463,6 +1515,7 @@ function getWebviewHtml(
   }
 
   expNextBtn.addEventListener("click", function () {
+    if (expNextBtn.dataset.followUp === "1") showWritingScreen();
     vscode.postMessage({ type: "next_question" });
   });
 
@@ -1480,6 +1533,12 @@ function getWebviewHtml(
   // Show difficulty screen first; delay "ready" until chat is done
   var introScreenIds = ["screen-difficulty", "screen-flow-loading", "screen-intro", "screen-goblin", "screen-chat"];
   var SCREEN_IDS_ALL = introScreenIds.concat(SCREEN_IDS); // SCREEN_IDS is existing array
+
+  function showWritingScreen() {
+    showScreen("screen-loading");
+    var writingCaption = document.getElementById("loading-caption");
+    if (writingCaption) writingCaption.textContent = "Writing a question…";
+  }
 
   function showScreenById(id) {
     var allIds = SCREEN_IDS_ALL;
@@ -1755,6 +1814,10 @@ export function createQuizPanel(
   });
 
   return {
+    column(): vscode.ViewColumn | undefined {
+      return disposed ? undefined : panel.viewColumn;
+    },
+
     showQuestion(question: GeneratedQuestion, nextProgress?: { index: number; total: number }, eliminated?: number[]): void {
       if (disposed) return;
       if (nextProgress) shownProgress = nextProgress;
@@ -1762,6 +1825,7 @@ export function createQuizPanel(
         type: "showQuestion",
         kind: question.kind,
         questionText: question.question,
+        goalLabel: question.goal ? GOAL_LABELS[question.goal] : "",
         options: question.options ?? [],
         items: question.items ?? [],
         eliminated: eliminated ?? [],
@@ -1783,6 +1847,7 @@ export function createQuizPanel(
       passed?: boolean;
       allowNextQuestion?: boolean;
       allowRetry?: boolean;
+      explanations?: { question: string; text: string }[];
     }): void {
       if (disposed) return;
       post({
@@ -1795,6 +1860,7 @@ export function createQuizPanel(
         passed: opts.passed,
         allowNextQuestion: opts.allowNextQuestion !== false,
         allowRetry: opts.allowRetry !== false,
+        explanations: opts.explanations ?? [],
       });
     },
 

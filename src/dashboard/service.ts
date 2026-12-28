@@ -181,6 +181,7 @@ export async function recordReview(
     score: number | null;
     source: string;
     mode: string;
+    goal?: ReviewEvent["goal"];
     shape?: CheckShape;
     groupId?: string;
     filePath?: string;
@@ -208,6 +209,7 @@ export async function recordReview(
     score: input.score,
     source: input.source,
     mode: input.mode,
+    ...(input.goal ? { goal: input.goal } : {}),
     shape: input.shape ?? "general",
     groupId: input.groupId ?? input.eventId,
     filePath: project.relative,

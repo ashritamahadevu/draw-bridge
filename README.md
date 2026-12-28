@@ -48,7 +48,7 @@ Design details for question generation and grading: [docs/llm-grading.md](docs/l
 
 When an API key is configured, judge and generator logs (config id, verdicts, latency, `no_decision` reasons, etc.) are appended to the **Comprehension Guard** output channel (View > Output, then select the channel).
 
-To regression-test the judge against a small gold set:
+To regression-test the judge against a small gold set. It uses the extension's own judge prompt and reports wrong passes and wrong fails for each question goal. It needs `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `EVAL_PROVIDER=claude-cli` to use your signed-in Claude Code. Without any of these it only checks the file format:
 
 ```powershell
 npm run eval:judge
@@ -135,7 +135,20 @@ Without hooks, there is a narrower fallback for files you already have open. A l
 
 ### Agent checks
 
-The agent finishes writing, then DrawBridge holds that code and runs the check. Tree-sitter scores the new functions and decides how many questions to ask. The model chooses each question type. Quick keeps the code out of the editor until the questions pass, then pastes it in. Standard and Deep highlight each planned chunk and lock it against edits and copying. Presets are `quick`, `standard` (the default), and `deep`. Set them with `comprehensionGuard.checkPreset`, `comprehensionGuard.strictness`, `comprehensionGuard.preferredLanguage`, and **Comprehension Guard: Set Study Preferences**.
+The agent finishes writing, then DrawBridge holds that code and runs the check. Tree-sitter scores the new functions and decides how many questions to ask. The model chooses each question type from the ones the preset and strictness allow. Quick keeps the code out of the editor until the questions pass, then pastes it in. Standard and Deep highlight each planned chunk and lock it against edits and copying. Presets are `quick`, `standard` (the default), and `deep`. Set them with `comprehensionGuard.checkPreset`, `comprehensionGuard.strictness`, `comprehensionGuard.preferredLanguage`, and **Comprehension Guard: Set Study Preferences**.
+
+Each question also has a goal, picked from what you have already shown on that function's concept:
+
+| Goal | Asks | Opens |
+|---|---|---|
+| Code flow | What happens for this input | Always |
+| Purpose | Why this step or function is needed | Always, when the code around it or your request gives a reason |
+| Failure cases | What breaks it, and what the caller sees | Mastery 0.4 |
+| Complexity | How the work grows with the input | Mastery 0.4, for loops and recursion |
+| Changing the code | What to edit for a small new requirement | Mastery 0.4 |
+| Tradeoffs | When a named alternative would be better | Mastery 0.7 (0.4 on Deep), after a passed code flow question. Never on Quick |
+
+Purpose, tradeoff, and written change questions have more than one good answer. If you miss one, **Next Question** gives you a code flow question about the same function, and passing that keeps the code. The miss is still recorded. The question writer and the grader see up to 1,500 characters of the surrounding file, plus your request to the agent when its hook supplies it. That text goes to the AI provider you chose, and is not added to the dashboard or cloud history.
 
 The hold runs for Claude Code, Codex, the Cursor agent, Gemini CLI, Copilot CLI, Droid, Goose, and Antigravity. It does not run for Copilot inline chat, ChatGPT, Aider, or Continue, because those tools have no pre-tool hook that can hold one edit and then continue. Cline's hook cancels the whole task, so it is not installed. Shell commands are not paused. A Read is never paused. If the editor is closed, or the hook cannot get a decision, the tool is allowed so the agent is not trapped. While a check is open, the next write is refused until you pass, fail, or bypass.
 

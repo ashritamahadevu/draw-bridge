@@ -981,17 +981,30 @@ const reviewPhase2: Step = async ({ rec }) => {
     rec.check(false, "accepting the prompt opens a review", "no quiz; " + JSON.stringify(reviewLog));
     return;
   }
-  const editor = vscode.window.visibleTextEditors.find((item) => item.document.uri.fsPath.endsWith("agent.js"));
-  rec.check(!!editor, "the file is open beside the quiz", editor ? "column " + editor.viewColumn + ", quiz column " + panel.panel.viewColumn : "not visible");
+  const openEditor = () => vscode.window.visibleTextEditors.find((item) => item.document.uri.fsPath.endsWith("agent.js"));
+  type Shown = { kind?: string; goalLabel?: string };
+  const shownQuestions = () => panel.posted.filter((message) => message.type === "showQuestion") as Shown[];
+  const answer = (question: Shown) =>
+    send(panel, question.kind === "ordering" ? { type: "submit", order: [0, 1, 2] } : { type: "submit", selectedIndex: 1 });
+  const first = await maybeWait(() => shownQuestions()[0], 10_000);
+  // The first check already traced this function, so the review starts with its purpose, from memory.
+  rec.check(first?.goalLabel === "Purpose", "the review moves on to a new goal", String(first?.goalLabel));
+  rec.check(!openEditor() && !reviewLog.includes("highlighted"), "the code stays closed until the first answer", JSON.stringify(reviewLog));
+  if (first) answer(first);
+  await maybeWait(() => openEditor()?.visibleRanges.length && reviewLog.includes("highlighted"), 5000);
+  const editor = openEditor();
+  rec.check(!!editor, "the first answer opens the file beside the quiz", editor ? "column " + editor.viewColumn + ", quiz column " + panel.panel.viewColumn : "not visible");
+  await maybeWait(() => panel.panel.visible, 2000);
+  rec.check(!!editor && panel.panel.visible && editor.viewColumn !== panel.panel.viewColumn, "the code does not cover the quiz", "quiz visible=" + panel.panel.visible);
   rec.check(!!editor?.visibleRanges.some((range) => range.start.line <= 0 && range.end.line >= 8), "the function is in view", JSON.stringify(editor?.visibleRanges));
-  rec.check(reviewLog.includes("highlighted") && !reviewLog.includes("cleared"), "the function is highlighted during the review", JSON.stringify(reviewLog));
+  rec.check(reviewLog.includes("highlighted"), "the function is highlighted after the first answer", JSON.stringify(reviewLog));
   rec.check(reviewLog.includes("asked with code") && !reviewLog.includes("asked without code"), "the question is written from the real code", JSON.stringify(reviewLog));
-  let answered = 0;
+  let answered = first ? 1 : 0;
   await maybeWait(() => {
-    const questions = panel.posted.filter((message) => message.type === "showQuestion") as { kind?: string }[];
+    const questions = shownQuestions();
     if (questions.length > answered) {
       answered += 1;
-      send(panel, questions[answered - 1].kind === "ordering" ? { type: "submit", order: [0, 1, 2] } : { type: "submit", selectedIndex: 1 });
+      answer(questions[answered - 1]);
     }
     return panel.disposed;
   }, 20_000);

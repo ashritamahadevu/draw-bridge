@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { getMastery, getProfile } from "./memory/remember";
+import { getGoalProgress, getMastery, getProfile } from "./memory/remember";
 import { effectiveStrictness, hasFeature } from "./license/entitlement";
 import type { LearnerPreferences } from "./sizing/chunkPolicy";
 import type { CheckPreset } from "./sizing/types";
@@ -39,5 +39,6 @@ export function readLearnerPreferences(context: vscode.ExtensionContext | undefi
     examDate: profile.examDate,
     interviewDate: profile.interviewDate,
     masteryByConcept,
+    goalsByConcept: context ? getGoalProgress(context) : {},
   };
 }

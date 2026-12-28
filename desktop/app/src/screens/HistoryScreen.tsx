@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import BrandLogo from "../components/BrandLogo";
 import Toolbar from "../components/Toolbar";
 import type { ReviewEvent } from "../../../../src/dashboard/protocol";
+import { GOAL_LABELS } from "../../../../src/goalLabels";
 import type { ConnectionStatus, ProjectSummary } from "../../electron/contract";
 
 const pageSize = 20;
@@ -232,6 +233,7 @@ export default function HistoryScreen({ project, onProjectChange }: {
                           <dt>Remote</dt><dd>{event.git.remote || "No remote"}</dd>
                         </>}
                         <dt>Source / mode</dt><dd>{event.source} / {event.mode}</dd>
+                        {event.goal && <><dt>Tested</dt><dd>{GOAL_LABELS[event.goal] ?? event.goal}</dd></>}
                         <dt>Topic / check shape</dt><dd>{event.topic || "Not tagged"} / {event.shape}</dd>
                         <dt>Check group</dt><dd>{event.groupId}</dd>
                         <dt>Reported retries</dt><dd>{event.retries} · Individual attempts are not stored here. Local-picker checks report zero when unavailable.</dd>

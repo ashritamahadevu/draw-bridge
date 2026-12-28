@@ -1,17 +1,28 @@
 import type { UnitFact } from "./types";
 
 /** Tags used by Bayesian mastery and the review log. */
-export type CanonicalConcept =
-  | "control-flow"
-  | "data-structures"
-  | "mutation-aliasing"
-  | "async-concurrency"
-  | "error-handling"
-  | "complexity"
-  | "api-semantics"
-  | "types"
-  | "recursion"
-  | "io";
+export const CANONICAL_CONCEPTS = [
+  "control-flow",
+  "data-structures",
+  "mutation-aliasing",
+  "async-concurrency",
+  "error-handling",
+  "complexity",
+  "api-semantics",
+  "types",
+  "recursion",
+  "io",
+] as const;
+
+export type CanonicalConcept = (typeof CANONICAL_CONCEPTS)[number];
+
+/** Drops tags outside the list. An invented tag would become a concept of its own in the student's mastery. */
+export function canonicalTags(tags: readonly unknown[]): CanonicalConcept[] {
+  const named = tags.map((tag) => (typeof tag === "string" ? tag.trim().toLowerCase() : ""));
+  return CANONICAL_CONCEPTS.filter((concept) => named.includes(concept)).sort(
+    (a, b) => named.indexOf(a) - named.indexOf(b),
+  );
+}
 
 export function canonicalConcept(
   unit: Pick<UnitFact, "riskTags" | "branches" | "loops" | "recursive" | "calls" | "stateChanges">,

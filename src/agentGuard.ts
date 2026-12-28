@@ -53,14 +53,16 @@ import {
 import { dashboardSetupFinished, recordFileEdges } from "./dashboard/service";
 import { hasFeature } from "./license/entitlement";
 import { targetFor } from "./memory/reviewTarget";
-import { checkShapeFor, collapseEdits, planForEdits, reviewTargets, type CodeChunk } from "./heldReview";
+import { rangeForUnit } from "./codeHighlight";
+import { checkShapeFor, collapseEdits, planForEdits, questionFocus, reviewTargets, type CodeChunk } from "./heldReview";
 import { beginQuestion, runComprehensionGate } from "./quiz";
 import { getProfile } from "./memory/remember";
 import { readLearnerPreferences, saveCheckPreset } from "./learnerPrefs";
 import { chooseCheckPreset } from "./quizPanel";
 import { analyzeFiles, fileEdges } from "./sizing/analyze";
 import type { LearnerPreferences } from "./sizing/chunkPolicy";
-import { type PauseWire } from "./sizing/pauseSession";
+import { CheckOutcomes, GuidanceReminder, pauseDecision } from "./sizing/checkOutcome";
+import { pauseSessionId, type PauseWire } from "./sizing/pauseSession";
 import { ShellActivity, shellSignal, shellTouchesWorkspace } from "./shellActivity";
 import { getCharThreshold, isEnabled, setQuizActive, state } from "./state";
 import { recordWorkspaceFiles } from "./workspaceScan";
@@ -165,7 +167,8 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
     try {
       const chosen = await chooseCheckPreset(context.extensionUri, readPreferences().preset);
       if (!chosen) {
-        rememberAgentNote(
+        checkOutcomes.record(
+          "reverted",
           "Comprehension Guard removed the code from the last check because the check was closed before it passed. The file is back to the version from before that write. A later write will be checked again.",
         );
         for (const edit of batch) {
@@ -175,8 +178,11 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
       }
       await saveCheckPreset(chosen);
       const preferences = readPreferences();
-      const planned = await planForEdits(batch, preferences);
-      const linked = await analyzeFiles(batch.map((edit) => ({
+      // Cursor edits often carry only the replaced text. Plan against the full file
+      // so each question's line numbers match the editor.
+      const held = await preparedEdits(batch);
+      const planned = await planForEdits(held, preferences);
+      const linked = await analyzeFiles(held.map((edit) => ({
         file: edit.filePath,
         source: edit.next ?? edit.restore?.next ?? edit.snippet,
       })));
@@ -192,16 +198,17 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
       if (planned.chunks.length === 0) {
         // Tree-sitter can see units that score too low for a slot. Still ask
         // about the whole change instead of closing after the depth choice.
-        await runGeneralReview(context, batch);
+        await runGeneralReview(context, held);
         return;
       }
       if (checkShapeFor(preferences) === "chunks") {
-        await runChunkReview(context, batch, planned.chunks);
+        await runChunkReview(context, held, planned.chunks);
       } else {
-        await runGeneralReview(context, batch, planned.chunks);
+        await runGeneralReview(context, held, planned.chunks);
       }
     } catch {
-      rememberAgentNote(
+      checkOutcomes.record(
+        "reverted",
         "Comprehension Guard removed the code from the last check because the check could not finish. The file is back to the version from before that write. A later write will be checked again.",
       );
       for (const edit of batch) {
@@ -211,6 +218,7 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
       setQuizActive(false);
       state.processing = false;
       reviewActive = false;
+      guidanceReminder.checkFinished();
       for (const edit of batch) {
         releasePath(edit.filePath);
       }
@@ -266,21 +274,7 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
     } else if (reviewQueue.length > 0) {
       scheduleReview();
     }
-    const note = takeAgentNote();
-    if (waited && note) {
-      return {
-        allow: false,
-        reason: "failed",
-        userMessage: "Comprehension Guard removed the last generated code because the check did not pass.",
-        agentMessage: note,
-      };
-    }
-    return {
-      allow: true,
-      reason: "continue",
-      userMessage: "",
-      agentMessage: note || "Finish the whole change. Comprehension Guard checks it after you stop writing, not between files.",
-    };
+    return pauseDecision(waited, checkOutcomes.take(), () => guidanceReminder.next(pauseSessionId(body)));
   });
   context.subscriptions.push(transport);
 
@@ -692,15 +686,32 @@ function rememberOpen(doc: vscode.TextDocument, pending: Map<string, PendingDisk
   }
 }
 
+async function preparedEdits(edits: AgentEdit[]): Promise<AgentEdit[]> {
+  const held: AgentEdit[] = [];
+  for (const edit of edits) {
+    held.push(prepareHeldEdit(edit, await readText(edit.filePath), acceptedText(edit.filePath)));
+  }
+  return held;
+}
+
+/** Puts the code this check is about into the open editor, even if the buffer is still the earlier file. */
+async function showReviewedCode(edit: AgentEdit): Promise<vscode.TextDocument> {
+  const uri = vscode.Uri.file(edit.filePath);
+  let doc = await vscode.workspace.openTextDocument(uri);
+  const next = edit.restore?.next ?? edit.next;
+  if (next !== undefined && !equivalentText(doc.getText(), next)) {
+    await replaceDocument(doc, next);
+    doc = await vscode.workspace.openTextDocument(uri);
+  }
+  return doc;
+}
+
 async function runGeneralReview(
   context: vscode.ExtensionContext,
   edits: AgentEdit[],
   chunks?: CodeChunk[],
 ): Promise<void> {
-  const held: AgentEdit[] = [];
-  for (const edit of edits) {
-    held.push(prepareHeldEdit(edit, await readText(edit.filePath), acceptedText(edit.filePath)));
-  }
+  const held = await preparedEdits(edits);
   const snippet = held
     .map((edit) => quizSnippet(edit.snippet))
     .filter((text) => text.trim().length > 0)
@@ -721,33 +732,37 @@ async function runGeneralReview(
     }
     return;
   }
-  const questions = asked.map((item, index) =>
-    beginQuestion(
+  const preferences = readPreferences();
+  const questions = asked.map((item) =>
+    beginQuestion({
       context,
-      item.code,
-      languageFromPath(item.filePath),
-      undefined,
-      item.filePath,
-      readPreferences().preset,
-    ),
+      snippet: item.code,
+      language: languageFromPath(item.filePath),
+      ...questionFocus(item, preferences),
+    }),
   );
   const locks = new Map<string, ReturnType<typeof lockDocument>>();
   let passedAll = false;
   try {
     for (const edit of held) {
       try {
-        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(edit.filePath));
+        const doc = await showReviewedCode(edit);
         locks.set(normPath(edit.filePath), lockDocument(doc));
       } catch {
         // A missing file is still covered by the later revert.
       }
     }
-    const results: { topic: string; passed: boolean }[] = [];
+    const results: { passed: boolean }[] = [];
     for (let index = 0; index < asked.length; index += 1) {
       const item = asked[index];
-      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(item.filePath));
+      const heldEdit = held.find((edit) => normPath(edit.filePath) === normPath(item.filePath));
+      const doc = heldEdit
+        ? await showReviewedCode(heldEdit)
+        : await vscode.workspace.openTextDocument(vscode.Uri.file(item.filePath));
       const editor = await vscode.window.showTextDocument(doc, { preview: false, preserveFocus: false });
-      const range = changedRange(doc, held.find((edit) => normPath(edit.filePath) === normPath(item.filePath)));
+      const range = item.startLine
+        ? rangeForUnit(doc, item.code, item.startLine, item.endLine) ?? changedRange(doc, heldEdit)
+        : changedRange(doc, heldEdit);
       editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
       void vscode.window.setStatusBarMessage(
         `Comprehension Guard: question ${index + 1} of ${asked.length}.`,
@@ -767,16 +782,17 @@ async function runGeneralReview(
         target: targetFor(chunks?.[index]?.fact, item.filePath),
         progress: { index: index + 1, total: asked.length },
       });
-      results.push({ topic, passed });
+      results.push({ passed });
     }
     passedAll = batchKept(results);
     if (!passedAll) {
-      rememberAgentNote(
+      checkOutcomes.record(
+        "reverted",
         "Comprehension Guard removed the code from the last check because too few questions were passed. The file is back to the version from before that write. A later write will be checked again.",
       );
       return;
     }
-    noteWeakChunks(results);
+    checkOutcomes.record("kept");
     for (const edit of held) {
       markEditorGate(edit.filePath, edit.snippet);
       const kept = edit.restore?.next ?? edit.next;
@@ -804,33 +820,37 @@ async function runChunkReview(
   await vscode.commands.executeCommand("setContext", "comprehensionGuard.holdingCode", true);
   const locks = new Map<string, ReturnType<typeof lockDocument>>();
   const groupId = crypto.randomUUID();
+  const held = await preparedEdits(edits);
   const targets = reviewTargets(chunks, { code: "", filePath: chunks[0]?.filePath ?? "" });
-  const questions = targets.map((target, index) =>
-    beginQuestion(
+  const preferences = readPreferences();
+  const questions = targets.map((target) =>
+    beginQuestion({
       context,
-      target.code,
-      languageFromPath(target.filePath),
-      undefined,
-      target.filePath,
-      readPreferences().preset,
-    ),
+      snippet: target.code,
+      language: languageFromPath(target.filePath),
+      ...questionFocus(target, preferences),
+    }),
   );
   let passedAll = false;
   try {
-    for (const edit of edits) {
+    for (const edit of held) {
       try {
-        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(edit.filePath));
+        const doc = await showReviewedCode(edit);
         locks.set(normPath(edit.filePath), lockDocument(doc));
       } catch {
         // A missing file is still covered by the later revert.
       }
     }
-    const results: { topic: string; passed: boolean }[] = [];
+    const results: { passed: boolean }[] = [];
     for (let index = 0; index < targets.length; index += 1) {
       const target = targets[index];
-      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(target.filePath));
+      const heldEdit = held.find((edit) => normPath(edit.filePath) === normPath(target.filePath));
+      const doc = heldEdit
+        ? await showReviewedCode(heldEdit)
+        : await vscode.workspace.openTextDocument(vscode.Uri.file(target.filePath));
       const editor = await vscode.window.showTextDocument(doc, { preview: false, preserveFocus: false });
-      const range = lineRange(doc, target.startLine ?? 1, target.endLine ?? target.startLine ?? 1);
+      const range = rangeForUnit(doc, target.code, target.startLine, target.endLine)
+        ?? lineRange(doc, target.startLine ?? 1, target.endLine ?? target.startLine ?? 1);
       editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
       void vscode.window.setStatusBarMessage(
         `Comprehension Guard: ${target.unit} (${index + 1} of ${targets.length}).`,
@@ -850,17 +870,18 @@ async function runChunkReview(
         target: targetFor(chunks[index]?.fact, target.filePath),
         progress: { index: index + 1, total: targets.length },
       });
-      results.push({ topic, passed });
+      results.push({ passed });
     }
     passedAll = batchKept(results);
     if (!passedAll) {
-      rememberAgentNote(
+      checkOutcomes.record(
+        "reverted",
         "Comprehension Guard removed the code from the last check because too few questions were passed. The file is back to the version from before that write. A later write will be checked again.",
       );
       return;
     }
-    noteWeakChunks(results);
-    for (const edit of edits) {
+    checkOutcomes.record("kept");
+    for (const edit of held) {
       const kept = edit.restore?.next ?? edit.next;
       if (kept !== undefined) {
         noteAccepted(edit.filePath, kept);
@@ -874,24 +895,15 @@ async function runChunkReview(
     }
     locks.clear();
     if (!passedAll) {
-      for (const edit of edits) {
-        await revertEdit(prepareHeldEdit(edit, await readText(edit.filePath), acceptedText(edit.filePath)));
+      for (const edit of held) {
+        await revertEdit(edit);
       }
     }
   }
 }
 
-let agentNote = "";
-
-function rememberAgentNote(note: string): void {
-  agentNote = note;
-}
-
-function takeAgentNote(): string {
-  const note = agentNote;
-  agentNote = "";
-  return note;
-}
+const checkOutcomes = new CheckOutcomes();
+const guidanceReminder = new GuidanceReminder();
 
 function changedRange(document: vscode.TextDocument, edit: AgentEdit | undefined): vscode.Range {
   const previous = edit?.restore?.previous;
@@ -1299,16 +1311,6 @@ function batchKept(results: { passed: boolean }[]): boolean {
   const profile = activeContext ? getProfile(activeContext).strictness : undefined;
   const explicit = profile || inspected?.workspaceFolderValue || inspected?.workspaceValue || inspected?.globalValue;
   return batchMeetsThreshold(passed, results.length, explicit);
-}
-
-function noteWeakChunks(results: { topic: string; passed: boolean }[]): void {
-  const weak = results.filter((result) => !result.passed).map((result) => result.topic);
-  if (weak.length === 0) {
-    return;
-  }
-  rememberAgentNote(
-    "Comprehension Guard kept the generated code. These parts were not answered cleanly and will be checked again sooner: " + weak.join(", ") + ".",
-  );
 }
 
 export function topicOf(chunk: CodeChunk | undefined): string | undefined {

@@ -88,6 +88,13 @@ Update ability with the usual Elo step; update `masteryProb` with a BKT transiti
 
 **Bias correction (important):** before an attempt updates mastery, discount the judge's leniency using the gold-set rates from [llm-grading.md](llm-grading.md) section 9: `p_true = (p_obs - beta) / (1 - alpha - beta)`, where `beta` is false-pass and `alpha` is false-fail for the current `judgeConfigId`. A pass from a lenient local model should move mastery less than a pass from a validated strict judge.
 
+**What is implemented:**
+- `gradedScore` applies the discount with error rates per question goal (`GRADER_ERRORS` in [src/memory/bkt.ts](../src/memory/bkt.ts)). Open answers are harder to grade, so they move mastery less in both directions. The rates are **starting guesses**, not measurements. `npm run eval:judge` prints the measured rates beside them. One run on 2026-12-25 (Claude Code, default model) matched 51 of 52 labels, but four pass and four fail examples per new goal are too few to replace the guesses.
+- A written answer that passes never lowers mastery. Without that rule, the discount would lower it near the top. A disputed answer counts as fully correct.
+- The guess rate follows the format of the question that was asked, not the saved grading mode.
+- Tags outside the canonical list are dropped, so a made-up tag cannot become a concept.
+- Each concept keeps one mastery score, plus a count of attempts and passes per goal (`comprehensionGuard.goalProgress`). The counts choose the next goal. They stay on this computer. An older mastery row counts as `trace` attempts, passed if its mastery is at least 0.7.
+
 ### 1c. Scheduler (new): spaced recall
 A forgetting-curve model that decides *when* to re-ask a concept with no code shown (Use Case 3, "recall ping"; P1 feature).
 

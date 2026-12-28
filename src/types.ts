@@ -6,7 +6,13 @@ export type Criterion = {
   critical: boolean;
   optional?: boolean;
   negative?: boolean;
+  /** Open questions only: examples of good answers. Other answers can be right too. */
+  accept?: string[];
 };
+/** What a question tests. Its format is the kind, and its subject is the concept. */
+export type QuestionGoal = "trace" | "purpose" | "failure" | "complexity" | "change" | "tradeoff";
+/** Which goals a student has tried and passed on one concept. */
+export type GoalProgress = Partial<Record<QuestionGoal, { attempts: number; passes: number; lastSeen: number }>>;
 /** One call written when a debug question is generated. Grading reuses it and does not ask the model for new tests. */
 export type DebugCase = {
   id: string;
@@ -31,6 +37,12 @@ export type GeneratedQuestion = {
   debugCases?: DebugCase[];  // debug: cases fixed at generation time
   conceptTags: string[];
   flagged?: boolean;
+  /** Absent means "trace". */
+  goal?: QuestionGoal;
+  /** The function's own concept. Goal progress is kept under it as well as the model's tags. */
+  concept?: string;
+  /** Surrounding code the question may rely on. The grader sees the same text. */
+  context?: string;
 };
 export type CriterionVerdict = { id: string; verdict: "pass" | "fail" | "n/a"; evidence: string };
 export type JudgeResult =
@@ -58,6 +70,9 @@ export type AttemptRecord = {
   charCount: number;
   mode: GradingMode;
   conceptTags: string[];
+  goal?: QuestionGoal;
+  /** The function's own concept, as the planner saw it. */
+  concept?: string;
   /** Specific idea under the concept, such as a function signature. Shown in History. */
   topic?: string;
   /** The function this check was about. Recall is scheduled on this, and only on this. */

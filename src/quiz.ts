@@ -1,7 +1,7 @@
 import * as os from "node:os";
 import * as vscode from "vscode";
 import { aggregate, gradeMcq, gradeOrdering, runPreChecks } from "./decision";
-import { allowedKindsForPreset, fallbackKindForPreset, generateQuestion, getJudgeConfigId, judge, providerNeedsApiKey, safeJudgeFeedback } from "./llm";
+import { generateQuestion, getJudgeConfigId, judge, providerNeedsApiKey, safeJudgeFeedback } from "./llm";
 import { getApiKey } from "./secrets";
 import {
   getGradingMode,
@@ -17,9 +17,10 @@ import {
 } from "./state";
 import { gradedScore, logReview, misconceptionsFor, rememberCheck, scheduleReview } from "./memory/remember";
 import { addAttempt, saveMisgradeReport } from "./store";
-import { asksAnother, questionCredit, reviewOutcome, totalQuestions, type ReviewResult } from "./memory/reviewBudget";
+import { asksAnother, questionCredit, reviewOutcome, STEPPED_DOWN_CREDIT, totalQuestions, type ReviewResult } from "./memory/reviewBudget";
 import { highlightCode } from "./codeHighlight";
-import type { AttemptOutcome, AttemptRecord, AttemptSource, CriterionVerdict, GeneratedQuestion, QuestionKind, ReviewTarget } from "./types";
+import { fallbackKind, isOpenGoal } from "./sizing/goals";
+import type { AttemptOutcome, AttemptRecord, AttemptSource, CriterionVerdict, GeneratedQuestion, QuestionGoal, QuestionKind, ReviewTarget } from "./types";
 import { sameCode } from "./debugCode";
 import { canRunDebugLocally, runDebugCases } from "./debugRun";
 import type { DocumentLock } from "./documentLock";
@@ -136,21 +137,27 @@ export type GateMeta = {
   kind?: GeneratedQuestion["kind"];
 };
 
+export type QuestionRequest = {
+  context: vscode.ExtensionContext;
+  snippet: string;
+  language: string;
+  kind?: QuestionKind;
+  /** The model picks one of these. See `allowedKindsFor`. */
+  allowedKinds?: QuestionKind[];
+  goal?: QuestionGoal;
+  concept?: string;
+  questionContext?: string;
+};
+
 /**
  * Asks the model for a question immediately. Paste, inline, and agent checks
  * call this before they finish inserting or reverting, so the model works during that time.
  */
-export function beginQuestion(
-  context: vscode.ExtensionContext,
-  snippet: string,
-  language: string,
-  kind?: GeneratedQuestion["kind"],
-  _filePath?: string,
-  preset?: string,
-): Promise<GeneratedQuestion> {
+export function beginQuestion(request: QuestionRequest): Promise<GeneratedQuestion> {
+  const { context, snippet, language, kind, allowedKinds, goal, concept, questionContext } = request;
   const provider = getProvider();
-  // A requested kind is fixed by the caller. Otherwise the model chooses a kind
-  // allowed by the preset. With no preset, the saved grading mode is used.
+  // A requested kind is fixed by the caller. Otherwise the model chooses from the
+  // allowed kinds. With neither, the saved grading mode is used.
   const mode = kind === "free-text" ? "free-text" : kind ? "multiple-choice" : getGradingMode();
   return (async () => {
     const scripted = demoQuestion();
@@ -159,27 +166,23 @@ export function beginQuestion(
     if (!key?.trim()) {
       throw Object.assign(new Error("missing-key"), { code: "missing-key" });
     }
-    if (!kind && preset) {
+    if (!kind && allowedKinds && allowedKinds.length > 0) {
       try {
-        return await generateQuestion({
-          context,
-          snippet,
-          language,
-          mode,
-          allowedKinds: allowedKindsForPreset(preset),
-        });
+        return await generateQuestion({ context, snippet, language, mode, allowedKinds, goal, concept, questionContext });
       } catch {
-        const fallback = fallbackKindForPreset(preset);
+        // The plainest goal, in one fixed format, is the most likely to work.
+        const fallback = fallbackKind(allowedKinds);
         return generateQuestion({
           context,
           snippet,
           language,
           mode: fallback === "free-text" ? "free-text" : "multiple-choice",
           kind: fallback,
+          concept,
         });
       }
     }
-    return generateQuestion({ context, snippet, language, mode, kind });
+    return generateQuestion({ context, snippet, language, mode, kind, goal, concept, questionContext });
   })();
 }
 
@@ -235,7 +238,7 @@ async function runComprehensionGateBody(
   const lang = language ?? "";
   const view = createQuizPanel(snippet, lang, context.extensionUri, meta?.progress);
   let nextAction = waitForQuizAction(view);
-  const prepared = meta?.prepared ?? beginQuestion(context, snippet, lang, meta?.kind, meta?.filePath);
+  const prepared = meta?.prepared ?? beginQuestion({ context, snippet, language: lang, kind: meta?.kind });
   const raced = await Promise.race([
     nextAction.then((action) => ({ kind: "action" as const, action })),
     prepared.then(
@@ -289,6 +292,7 @@ async function runComprehensionGateBody(
     : undefined;
 
   let followups = 0;
+  let followUpQuestions = 0;
   const maxFollowups = getMaxFollowups();
   const judgeConfigId = getJudgeConfigId();
 
@@ -301,6 +305,49 @@ async function runComprehensionGateBody(
   let dashboardCheckId = newDashboardCheckId();
   let assessed = false;
   let lastScoreOverride: number | undefined;
+  /** An open question was missed, and the student is now on the tracing question that follows it. */
+  let steppedDown = false;
+  let steppingDown = false;
+  /** Whether every tracing answer since then passed. Undefined until one is recorded. */
+  let tracedAfterMiss: boolean | undefined;
+  const canStepDown = () => !steppedDown && assessed && isOpenGoal(question.goal, question.kind);
+  const asked = [question.question];
+  /** An easier question on the same code. It leaves out what was already asked. */
+  const writeFollowUp = async (): Promise<GeneratedQuestion> => {
+    const next = await generateQuestion({
+      context,
+      snippet,
+      language: lang,
+      mode,
+      kind: "multiple-choice",
+      goal: "trace",
+      concept: question.concept,
+      questionContext: question.context,
+      avoid: [...asked],
+    });
+    asked.push(next.question);
+    return next;
+  };
+  /**
+   * Explanations of the questions that were missed. They are shown once the check is decided,
+   * because an earlier look would give away the easier question that follows on the same code.
+   */
+  const missedExplanations: { question: string; text: string }[] = [];
+  const noteMissedQuestion = (): void => {
+    const text = question.referenceAnswer.trim();
+    // A debug question's reference is the original code, which is put back in the editor.
+    if (text && question.kind !== "debug") {
+      missedExplanations.push({ question: question.question, text });
+    }
+  };
+  /** For the screen after the last try. Empty when a tracing question is still to come. */
+  const finalMissExplanations = (): { question: string; text: string }[] => {
+    if (canStepDown()) {
+      return [];
+    }
+    noteMissedQuestion();
+    return missedExplanations;
+  };
   const resetDashboardQuestion = () => {
     dashboardCheckId = newDashboardCheckId();
     assessed = false;
@@ -315,12 +362,16 @@ async function runComprehensionGateBody(
     criterionResults?: AttemptRecord["criterionResults"],
     scoreOverride?: number,
   ): Promise<void> => {
+    // The format of this question, not the saved grading mode. A guess is far likelier to pass multiple choice.
+    const askedMode = question.kind === "multiple-choice" ? "multiple-choice" : "free-text";
     const draft: AttemptRecord = {
       timestamp: Date.now(),
       language: lang,
       charCount: snippet.length,
-      mode,
+      mode: askedMode,
       conceptTags: question.conceptTags,
+      goal: question.goal,
+      concept: question.concept,
       criterionResults,
       passed,
       outcome,
@@ -331,13 +382,17 @@ async function runComprehensionGateBody(
       filePath: meta?.filePath,
       topic: meta?.topic,
       target: meta?.target,
-      misconceptions: misconceptionsFor({ mode, passed, criterionResults }),
+      misconceptions: misconceptionsFor({ mode: askedMode, passed, criterionResults }),
     };
-    draft.score = outcome === "ungraded" ? undefined : scoreOverride ?? gradedScore(draft);
+    // A dispute counts as correct, so the grader's failed criteria must not set its score.
+    draft.score = outcome === "ungraded" ? undefined : outcome === "disputed" ? 1 : scoreOverride ?? gradedScore(draft);
     await addAttempt(context, draft);
     let masteryAfter: number | undefined;
     if (outcome === "pass" || outcome === "fail" || outcome === "disputed") {
-      masteryAfter = await rememberCheck(context, draft);
+      masteryAfter = await rememberCheck(context, draft, { schedule: !steppedDown && !steppingDown });
+      if (steppedDown) {
+        tracedAfterMiss = passed && tracedAfterMiss !== false;
+      }
     }
     const ungraded = outcome === "ungraded";
     const applicable = (criterionResults ?? []).filter(c => c.verdict !== "n/a");
@@ -351,6 +406,7 @@ async function runComprehensionGateBody(
       eventKind: outcome === "bypass" ? "bypass" : outcome === "explained" ? "explain" : meta?.recall ? "recall" : "check",
       source: draft.source,
       mode: question.kind,
+      goal: question.goal,
       shape: meta?.shape ?? "general",
       groupId: meta?.groupId,
       outcome: recordedOutcome,
@@ -361,7 +417,7 @@ async function runComprehensionGateBody(
       filePath: draft.filePath,
       question: question.question,
       studentAnswer: lastStudentAnswer,
-      feedback: ungraded ? "Grader could not decide." : outcome === "explained" ? "Explanation requested." : outcome === "pass" ? "Correct." : lastFeedback,
+      feedback: ungraded ? "Grader could not decide." : outcome === "explained" ? "Explanation requested." : outcome === "pass" || outcome === "disputed" ? "Correct." : lastFeedback,
       misconception: outcome === "fail" ? lastMisconception : "",
       askedForExplanation: outcome === "explained",
       explanation: outcome === "explained" ? question.referenceAnswer : "",
@@ -378,6 +434,43 @@ async function runComprehensionGateBody(
       conceptTags: draft.conceptTags,
       filePath: draft.filePath,
     });
+  };
+
+  /** Count the appeal first. The report upload must not decide whether it was saved. */
+  const finishDispute = async (
+    answer: string,
+    criterionResults?: AttemptRecord["criterionResults"],
+  ): Promise<true> => {
+    try {
+      await recordAttempt(true, "disputed", criterionResults);
+    } catch {
+      view.close();
+      void vscode.window.showWarningMessage(
+        "Comprehension Guard: the appeal could not be saved.",
+      );
+      return true;
+    }
+    let detail = "Saved on this computer.";
+    try {
+      const reported = await saveMisgradeReport(context, {
+        timestamp: Date.now(),
+        language: lang,
+        question: question.question,
+        studentAnswer: answer.trim() || lastStudentAnswer,
+        feedback: lastFeedback,
+        snippetPreview: snippet.slice(0, 2000),
+        conceptTags: question.conceptTags,
+        judgeConfigId,
+      });
+      detail = reported.detail;
+    } catch {
+      detail = "The report could not be saved.";
+    }
+    view.close();
+    void vscode.window.showInformationMessage(
+      "Comprehension Guard: counted as correct. " + detail,
+    );
+    return true;
   };
 
   if (question.kind === "debug" && !debug) {
@@ -402,7 +495,8 @@ async function runComprehensionGateBody(
             ? "Explanation: " + explanation
             : "No explanation was generated for this check. The code stays.",
           explained: true,
-          allowNextQuestion: followups < maxFollowups,
+          // Misses use the retry counter. The explanation screen still offers the follow-up.
+          allowNextQuestion: followUpQuestions < maxFollowups,
         });
         await recordAttempt(false, "explained");
         vscode.window.setStatusBarMessage(
@@ -414,9 +508,11 @@ async function runComprehensionGateBody(
           view.close();
           return false;
         }
-        if (nextAction.type === "next_question" && followups < maxFollowups) {
+        if (nextAction.type === "next_question" && followUpQuestions < maxFollowups) {
+          followUpQuestions += 1;
+          view.showWriting();
           try {
-            question = await generateQuestion({ context, snippet, language: lang, mode, kind: "multiple-choice" });
+            question = await writeFollowUp();
             resetDashboardQuestion();
           } catch {
             view.showFeedback({
@@ -445,28 +541,7 @@ async function runComprehensionGateBody(
       }
 
       if (payload.type === "dispute") {
-        view.close();
-        try {
-          const reported = await saveMisgradeReport(context, {
-            timestamp: Date.now(),
-            language: lang,
-            question: question.question,
-            studentAnswer: payload.answer?.trim() || lastStudentAnswer,
-            feedback: lastFeedback,
-            snippetPreview: snippet.slice(0, 2000),
-            conceptTags: question.conceptTags,
-            judgeConfigId,
-          });
-          await recordAttempt(true, "disputed", lastCriterionResults);
-          void vscode.window.showInformationMessage(
-            "Comprehension Guard: counted as correct. " + reported.detail,
-          );
-        } catch {
-          void vscode.window.showWarningMessage(
-            "Comprehension Guard: counted as correct, but the result could not be saved.",
-          );
-        }
-        return true;
+        return finishDispute(payload.answer ?? "", lastCriterionResults);
       }
 
       if (payload.type === "cancel") {
@@ -494,14 +569,16 @@ async function runComprehensionGateBody(
         /* User clicked "Next Question" after a wrong answer.  Generate a fresh
            follow-up question and show it.  followups was already incremented
            when the wrong answer was detected, so we don't touch it here. */
-        if (followups >= maxFollowups) {
+        const stepDown = canStepDown();
+        if (followups >= maxFollowups && !stepDown) {
           await recordAttempt(false, "fail");
           view.close();
           return false;
         }
         let replacement: GeneratedQuestion;
+        view.showWriting();
         try {
-          replacement = await generateQuestion({ context, snippet, language: lang, mode, kind: "multiple-choice" });
+          replacement = await writeFollowUp();
         } catch {
           // Only a generation failure stays on this question. Recording or restoring
           // the editor must not be reported as a failed follow-up, or the same event
@@ -511,7 +588,17 @@ async function runComprehensionGateBody(
           });
           continue;
         }
-        if (assessed) await recordAttempt(false, "fail", lastCriterionResults, lastScoreOverride);
+        // The function's review card moves once for the pair, when the tracing question is done.
+        steppingDown = stepDown;
+        if (assessed) {
+          await recordAttempt(false, "fail", lastCriterionResults, lastScoreOverride);
+          noteMissedQuestion();
+        }
+        if (stepDown) {
+          steppingDown = false;
+          steppedDown = true;
+          followups = 0;
+        }
         if (question.kind === "debug") {
           await restoreDebug(debug);
           meta?.lock?.resume();
@@ -545,7 +632,7 @@ async function runComprehensionGateBody(
         if (graded.passed) {
           debug.dispose();
           meta?.lock?.resume();
-          view.showFeedback({ message: "Correct! The code has been accepted.", passed: true });
+          view.showFeedback({ message: "Correct! The code has been accepted.", passed: true, explanations: missedExplanations });
           const click = await waitForResultClick(view);
           if (click.type === "cancel") {
             await recordAttempt(false, "fail");
@@ -590,6 +677,9 @@ async function runComprehensionGateBody(
           view.close();
           return true;
         }
+        if (click.type === "dispute") {
+          return finishDispute(lastStudentAnswer);
+        }
         await recordAttempt(false, "fail", undefined, 0);
         view.close();
         return false;
@@ -609,7 +699,7 @@ async function runComprehensionGateBody(
         const allowedAttempts = Math.max(1, (question.options?.length ?? 4) - 2);
         if (ok) {
           const score = 1 / mcqAttempt;
-          view.showFeedback({ message: "Correct! The code has been accepted.", passed: true });
+          view.showFeedback({ message: "Correct! The code has been accepted.", passed: true, explanations: missedExplanations });
           const click = await waitForResultClick(view);
           if (click.type === "cancel") {
             await recordAttempt(false, "fail", undefined, 0);
@@ -649,12 +739,19 @@ async function runComprehensionGateBody(
           passed: false,
           allowRetry: false,
           allowNextQuestion: true,
+          explanations: finalMissExplanations(),
         });
+        if (canStepDown()) {
+          continue;
+        }
         const click = await waitForResultClick(view);
         if (click.type === "bypass") {
           await recordAttempt(false, "bypass");
           view.close();
           return true;
+        }
+        if (click.type === "dispute") {
+          return finishDispute(lastStudentAnswer);
         }
         await recordAttempt(false, "fail", undefined, 0);
         view.close();
@@ -669,7 +766,7 @@ async function runComprehensionGateBody(
         lastStudentAnswer = order.map(i => question.items?.[i] ?? String(i)).join(" → ");
         const ok = score >= 0.999;
         if (ok) {
-          view.showFeedback({ message: "Correct! The code has been accepted.", passed: true });
+          view.showFeedback({ message: "Correct! The code has been accepted.", passed: true, explanations: missedExplanations });
           const click = await waitForResultClick(view);
           if (click.type === "cancel") {
             await recordAttempt(false, "fail", undefined, score);
@@ -697,12 +794,16 @@ async function runComprehensionGateBody(
           passed: false,
           allowRetry: false,
           allowNextQuestion: true,
+          explanations: finalMissExplanations(),
         });
         const click = await waitForResultClick(view);
         if (click.type === "bypass") {
           await recordAttempt(false, "bypass");
           view.close();
           return true;
+        }
+        if (click.type === "dispute") {
+          return finishDispute(lastStudentAnswer);
         }
         await recordAttempt(false, "fail", undefined, score);
         view.close();
@@ -814,7 +915,7 @@ async function runComprehensionGateBody(
       lastCriterionResults = criterionResults;
 
       if (agg.outcome === "pass") {
-        view.showFeedback({ message: "Correct! The code has been accepted.", passed: true });
+        view.showFeedback({ message: "Correct! The code has been accepted.", passed: true, explanations: missedExplanations });
         const click = await waitForResultClick(view);
         if (click.type === "cancel") {
           await recordAttempt(false, "fail", criterionResults);
@@ -839,7 +940,7 @@ async function runComprehensionGateBody(
           message: lastFeedback,
           allowDispute: true,
           passed: false,
-          allowNextQuestion: followups < maxFollowups,
+          allowNextQuestion: followups < maxFollowups || canStepDown(),
         });
         continue;
       }
@@ -850,7 +951,12 @@ async function runComprehensionGateBody(
         passed: false,
         allowRetry: false,
         allowNextQuestion: true,
+        explanations: finalMissExplanations(),
       });
+      if (canStepDown()) {
+        // The next click opens the tracing question. Every other choice is handled above as usual.
+        continue;
+      }
       const click = await waitForResultClick(view);
       if (click.type === "bypass") {
         await recordAttempt(false, "bypass");
@@ -858,10 +964,7 @@ async function runComprehensionGateBody(
         return true;
       }
       if (click.type === "dispute") {
-        // The main loop handles a dispute only before the next wait. Finish it here.
-        view.close();
-        await recordAttempt(true, "disputed", criterionResults);
-        return true;
+        return finishDispute(lastStudentAnswer, criterionResults);
       }
       await recordAttempt(false, "fail", criterionResults);
       view.close();
@@ -871,6 +974,15 @@ async function runComprehensionGateBody(
     /* Dispose here — and ONLY here — so the green decoration persists across all
        question/feedback cycles and is removed exactly once when the quiz ends. */
     pasteDecoration?.dispose();
+    if (steppedDown && meta?.target) {
+      // One move for both questions. Leaving before the tracing question was passed is still a miss.
+      const passed = tracedAfterMiss === true;
+      try {
+        await scheduleReview(context, meta.target, passed ? "slipped" : "forgot", passed ? STEPPED_DOWN_CREDIT : 0, Date.now(), question.conceptTags[0]);
+      } catch {
+        // The result still has to reach the caller, which keeps or removes the held code.
+      }
+    }
   }
 }
 
@@ -900,12 +1012,18 @@ async function waitForQuizAction(
  * remember it line by line. "after-answer" is for questions about design or tradeoffs, which are
  * answered from memory first. Once open, the code stays open for the rest of the review.
  */
-export const CODE_OPENS: Record<QuestionKind, "start" | "after-answer"> = {
-  "multiple-choice": "start",
-  "free-text": "start",
-  ordering: "start",
-  debug: "start",
+export const CODE_OPENS: Record<QuestionGoal, "start" | "after-answer"> = {
+  trace: "start",
+  purpose: "after-answer",
+  failure: "start",
+  complexity: "start",
+  change: "start",
+  tradeoff: "after-answer",
 };
+
+function codeOpens(question: GeneratedQuestion): "start" | "after-answer" {
+  return CODE_OPENS[question.goal ?? "trace"];
+}
 
 export type SessionReview = {
   target: ReviewTarget;
@@ -914,7 +1032,7 @@ export type SessionReview = {
   /** Writes one more question about the same function. Null ends the review early. */
   next: (asked: GeneratedQuestion[]) => Promise<GeneratedQuestion | null>;
   /** Opens and highlights the function. */
-  reveal: () => Promise<vscode.Disposable>;
+  reveal: (quizColumn?: vscode.ViewColumn) => Promise<vscode.Disposable>;
 };
 
 export type SessionInput = {
@@ -961,12 +1079,12 @@ async function runSessionQuestions(
   }
   const { review } = input;
   const { results } = session;
-  const reveal = async (): Promise<void> => {
+  const reveal = async (quizColumn?: vscode.ViewColumn): Promise<void> => {
     if (!review || session.shown) {
       return;
     }
     try {
-      session.shown = await review.reveal();
+      session.shown = await review.reveal(quizColumn);
     } catch {
       // The question still stands without the editor.
     }
@@ -995,7 +1113,7 @@ async function runSessionQuestions(
     return view.pollInterrupt() ? undefined : next ?? undefined;
   };
   // Open the file first, so the quiz lands beside it.
-  if (CODE_OPENS[firstQuestion.kind] === "start") {
+  if (codeOpens(firstQuestion) === "start") {
     await reveal();
   }
   const view = createQuizPanel(input.snippet, input.language ?? "", context.extensionUri, {
@@ -1009,17 +1127,18 @@ async function runSessionQuestions(
   const askQuestion = async (question: GeneratedQuestion): Promise<{ end?: boolean }> => {
     questionIndex += 1;
     asked.push(question);
-    const result: ReviewResult = { missed: false, solved: false, score: null };
+    const result: ReviewResult = { missed: false, solved: false, score: null, open: isOpenGoal(question.goal, question.kind) };
     results.push(result);
-    if (CODE_OPENS[question.kind] === "start") {
-      await reveal();
+    if (codeOpens(question) === "start") {
+      await reveal(view.column());
     }
     const checkId = newDashboardCheckId();
     const saveUnscored = async (outcome: "bypass" | "explained" | "ungraded", feedback = "") => {
       const record: AttemptRecord = {
         timestamp: Date.now(), language: input.language ?? "", charCount: input.snippet.length,
         mode: question.kind === "multiple-choice" ? "multiple-choice" : "free-text",
-        conceptTags: question.conceptTags, passed: false, outcome, followups: 0,
+        conceptTags: question.conceptTags, goal: question.goal, concept: question.concept,
+        passed: false, outcome, followups: 0,
         judgeConfigId: getJudgeConfigId(), source: input.source ?? "walkthrough", filePath: input.filePath,
         topic: input.topic,
       };
@@ -1038,6 +1157,7 @@ async function runSessionQuestions(
         eventKind: outcome === "bypass" ? "bypass" : outcome === "explained" ? "explain" : input.recall ? "recall" : "check",
         source: record.source,
         mode: record.mode,
+        goal: question.goal,
         shape: input.shape ?? "general",
         groupId,
         outcome,
@@ -1065,13 +1185,13 @@ async function runSessionQuestions(
     if (action.type !== "submit") {
       return {};
     }
-    await reveal();
+    await reveal(view.column());
     let passed = false;
     let ungraded = false;
     let score = 0;
     let misconception = "";
     let missed: { text: string; evidence?: string }[] = [];
-    let failMessage = FALLBACK_MISS;
+    let failMessage = FALLBACK_MISS[question.goal ?? "trace"];
     let disputed = false;
     const eliminated: number[] = [];
     let mcqAttempt = 0;
@@ -1104,7 +1224,7 @@ async function runSessionQuestions(
       misconception = "";
       missed = [];
       criterionResults = undefined;
-      failMessage = FALLBACK_MISS;
+      failMessage = FALLBACK_MISS[question.goal ?? "trace"];
       if (question.kind === "multiple-choice") {
         mcqAttempt += 1;
         passed = gradeMcq(question, current.type === "submit" ? current.selectedIndex ?? -1 : -1);
@@ -1255,6 +1375,8 @@ async function runSessionQuestions(
       charCount: input.snippet.length,
       mode: question.kind === "multiple-choice" ? "multiple-choice" : "free-text",
       conceptTags: question.conceptTags,
+      goal: question.goal,
+      concept: question.concept,
       criterionResults,
       passed,
       outcome: disputed ? "disputed" : ungraded ? "ungraded" : passed ? "pass" : "fail",
@@ -1263,7 +1385,7 @@ async function runSessionQuestions(
       // Free text earns the same partial credit here as in the main check.
       score: ungraded ? undefined
         : question.kind === "free-text" && !disputed && criterionResults
-          ? gradedScore({ mode: "free-text", passed, criterionResults })
+          ? gradedScore({ mode: "free-text", passed, criterionResults, goal: question.goal })
           : score,
       source: input.source ?? "walkthrough",
       filePath: input.filePath,
@@ -1291,6 +1413,7 @@ async function runSessionQuestions(
       eventKind: input.recall ? "recall" : "check",
       source: record.source,
       mode: question.kind,
+      goal: question.goal,
       shape: input.shape ?? "general",
       groupId,
       outcome: disputed ? "disputed" : ungraded ? "ungraded" : passed ? "pass" : "fail",
@@ -1488,8 +1611,14 @@ function mapCriterionResults(
   return verdicts.map((v) => ({ id: v.id, verdict: v.verdict }));
 }
 
-const FALLBACK_MISS =
-  "Not quite. Look at the part of the code the question asks about and describe what it does. The answer is not shown.";
+const FALLBACK_MISS: Record<QuestionGoal, string> = {
+  trace: "Not quite. Look at the part of the code the question asks about and describe what it does. The answer is not shown.",
+  purpose: "Not quite. Think about what would go wrong if this part were not there. The answer is not shown.",
+  failure: "Not quite. Follow the code with that situation in mind, and say what the caller would see. The answer is not shown.",
+  complexity: "Not quite. Look at what repeats, and how often it repeats as the input grows. The answer is not shown.",
+  change: "Not quite. Find the line that decides this behavior, and check what else depends on it. The answer is not shown.",
+  tradeoff: "Not quite. Describe a specific situation for this code, and say why the other approach suits it better. The answer is not shown.",
+};
 
 function missFeedback(
   question: GeneratedQuestion,
@@ -1505,7 +1634,7 @@ function missFeedback(
     .filter((criterion) => failed.has(criterion.id))
     .map((criterion) => criterion.hint?.trim() ?? "")
     .filter((hint) => hint.length > 0);
-  return hints.length > 0 ? hints.join(" ") : FALLBACK_MISS;
+  return hints.length > 0 ? hints.join(" ") : FALLBACK_MISS[question.goal ?? "trace"];
 }
 
 /**

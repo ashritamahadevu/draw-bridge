@@ -8,7 +8,7 @@ import { DashboardDatabase } from "../desktop/backend/database";
 import { DashboardOutbox } from "../src/dashboard/outbox";
 import type { RecallEvent } from "../src/dashboard/protocol";
 import { clearQuestionCache } from "../src/llm";
-import { dueCards, getCards, getMastery, rememberCheck, scheduleReview } from "../src/memory/remember";
+import { dueCards, getCards, getGoalProgress, getMastery, rememberCheck, scheduleReview } from "../src/memory/remember";
 import { deservesCard, labelOf, locate, targetFor } from "../src/memory/reviewTarget";
 import { durableState } from "../src/memory/durableState";
 import { CODE_OPENS, runSession } from "../src/quiz";
@@ -244,6 +244,26 @@ test("a check schedules its function once, and repeat passes that day do not str
   assert.equal(cardOf(context, target)!.repetitions, 1);
 });
 
+test("goals are counted per concept, and a check from before goals counts as a trace", async (t) => {
+  const { context } = await setUp(t);
+  const old = (concept: string, mastery: number) => ({ concept, mastery, elo: 1000, attempts: 3, lastSeen: 5 });
+  await context.globalState.update("comprehensionGuard.conceptMastery", [old("io", 0.8), old("types", 0.4)]);
+  assert.deepEqual(getGoalProgress(context as never), {
+    io: { trace: { attempts: 3, passes: 1, lastSeen: 5 } },
+    types: { trace: { attempts: 3, passes: 0, lastSeen: 5 } },
+  });
+  await rememberCheck(context as never, {
+    timestamp: 9, language: "python", charCount: 1, mode: "free-text", conceptTags: ["io", "recursion"], concept: "error-handling",
+    goal: "purpose", passed: true, followups: 0, judgeConfigId: "x", score: 0.65,
+  });
+  const after = getGoalProgress(context as never);
+  const purpose = { attempts: 1, passes: 1, lastSeen: 9 };
+  assert.deepEqual(after.io, { trace: { attempts: 3, passes: 1, lastSeen: 5 }, purpose });
+  // Its first check was not a trace, so it must not be mistaken for an older row.
+  assert.deepEqual(after.recursion, { purpose });
+  assert.deepEqual(after["error-handling"], { purpose });
+});
+
 test("a function is found after it shifts, changes, or moves, and is gone after it is deleted", async (t) => {
   const { root } = await setUp(t);
   const file = path.join(root, "src/camera.py");
@@ -379,13 +399,70 @@ test("closing or bypassing before an answer leaves the schedule alone and clears
   }
 });
 
-test("a kind marked after-answer keeps the code closed until the first answer", async (t) => {
+const WHY = /WHY this snippet/;
+const TRACE = /main behavior of THIS snippet/;
+
+/** The student has already traced this concept, so the next review starts with its purpose. */
+async function tracedBefore(context: ReturnType<typeof fakeContext>, target: ReviewTarget): Promise<void> {
+  await context.globalState.update("comprehensionGuard.goalProgress", { [target.concept]: { trace: { attempts: 1, passes: 1, lastSeen: 1 } } });
+}
+
+test("a review changes goal between questions and shows the model how the function is used", async (t) => {
+  const { root, context } = await setUp(t);
+  const prompts = fakeModel(t);
+  const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  await dueCard(context, target);
+  const review = startRecall(context as never, target.cardId);
+  await answerRight(1);
+  await answerRight(2);
+  await review;
+  assert.match(prompts[0], TRACE);
+  assert.match(prompts[1], WHY);
+  assert.ok(prompts.every((prompt) => prompt.includes("Called by:") && prompt.includes("frame = camera.read()")));
+  const saved = getGoalProgress(context as never)[target.concept];
+  assert.equal(saved.trace?.passes, 1);
+  assert.equal(saved.purpose?.passes, 1);
+});
+
+test("a missed open question is a slip when the trace after it is right, and forgotten when it is not", async (t) => {
+  for (const traced of [true, false]) {
+    const { root, context } = await setUp(t);
+    const prompts = fakeModel(t);
+    const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+    await tracedBefore(context, target);
+    await dueCard(context, target, 2);
+    await context.globalState.update("comprehensionGuard.recallCards", getCards(context as never).map((card) => ({ ...card, intervalDays: 6 })));
+    const review = startRecall(context as never, target.cardId);
+    const miss = async (questions: number) => {
+      const panel = await shown(questions);
+      const before = panel.feedback().length;
+      panel.fromWebview({ type: "submit", selectedIndex: 0 });
+      await until(() => panel.feedback().length > before, "the miss");
+      panel.fromWebview({ type: "next_question" });
+    };
+    // A miss shows the same question again with that option struck out.
+    await miss(1);
+    if (traced) {
+      await answerRight(3);
+      await answerRight(4);
+    } else {
+      await miss(3);
+    }
+    await review;
+    assert.match(prompts[0], WHY);
+    assert.match(prompts[1], TRACE);
+    const card = cardOf(context, target)!;
+    assert.equal(card.intervalDays, traced ? 3 : 1);
+    assert.equal(card.repetitions > 0, traced);
+  }
+});
+
+test("purpose and tradeoff questions keep the code closed until the first answer", async (t) => {
   const { root, context } = await setUp(t);
   fakeModel(t);
-  assert.deepEqual([...new Set(Object.values(CODE_OPENS))], ["start"]);
-  CODE_OPENS["multiple-choice"] = "after-answer";
-  t.after(() => { CODE_OPENS["multiple-choice"] = "start"; });
+  assert.deepEqual(Object.entries(CODE_OPENS).filter(([, when]) => when === "after-answer").map(([goal]) => goal), ["purpose", "tradeoff"]);
   const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  await tracedBefore(context, target);
   await dueCard(context, target);
   const review = startRecall(context as never, target.cardId);
   await shown(1);

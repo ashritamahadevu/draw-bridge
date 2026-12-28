@@ -1,5 +1,6 @@
 import { canonicalConcept } from "./concepts";
 import type { CheckPreset, QuestionType, UnitFact } from "./types";
+import type { GoalProgress } from "../types";
 
 /**
  * Chooses the one chunk to ask about, and the question type, from the
@@ -16,6 +17,8 @@ export type LearnerPreferences = {
   interviewDate?: string;
   /** Concept name to mastery, 0 to 1. Missing concepts stay unknown. */
   masteryByConcept?: Record<string, number>;
+  /** Concept name to the question goals tried and passed on it. */
+  goalsByConcept?: Record<string, GoalProgress>;
   /** Used for exam and interview proximity. Defaults to the current time. */
   now?: number;
 };
@@ -183,7 +186,7 @@ export function hasSteps(unit: UnitFact): boolean {
   return unit.branches + unit.loops >= 2 || unit.calls.length >= 2;
 }
 
-function normalizeStrictness(value: string | undefined): "lenient" | "standard" | "strict" {
+export function normalizeStrictness(value: string | undefined): "lenient" | "standard" | "strict" {
   const text = value?.trim().toLowerCase();
   if (text === "lenient" || text === "strict") {
     return text;

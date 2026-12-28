@@ -19,8 +19,9 @@ import {
   type Behaviour,
   type MockServer,
 } from "./harness";
-import { clearQuestionCache, setLogSink } from "../../src/llm";
-import { runComprehensionGate, runSession } from "../../src/quiz";
+import { clearQuestionCache, generateQuestion, setLogSink } from "../../src/llm";
+import { beginQuestion, runComprehensionGate, runSession } from "../../src/quiz";
+import type { QuestionGoal } from "../../src/types";
 import { requestQuizBypass, setQuizActive } from "../../src/state";
 
 /**
@@ -121,6 +122,7 @@ describe("the model writes the question", () => {
     assert.equal(panel.questions().at(-1)?.questionText, MCQ_QUESTION.question);
     assert.deepEqual(panel.questions().at(-1)?.eliminated, [0]);
     assert.equal(generateRequests().length, 1, "a miss should not ask for a new question");
+    assert.deepEqual(panel.feedback().at(-1)?.explanations, [], "a retry is left, so nothing is given away");
     panel.fromWebview({ type: "submit", selectedIndex: MCQ_QUESTION.correctIndex });
     await waitFor(() => panel.feedback().some((item) => item.passed === true), 2000, "correct screen");
     assert.equal(gate.settled(), false, "a correct screen stays until it is dismissed");
@@ -137,10 +139,184 @@ describe("the model writes the question", () => {
     panel.fromWebview({ type: "submit", selectedIndex: 0 });
     await waitFor(() => panel.feedback().some((item) => item.allowRetry === false), 1000, "final miss");
     assert.equal(panel.questions().length, 1, "a three-option question is not asked again");
+    assert.deepEqual(panel.feedback().at(-1)?.explanations, [
+      { question: MCQ_QUESTION.question, text: MCQ_QUESTION.referenceAnswer },
+    ]);
     panel.fromWebview({ type: "next_question" });
     assert.equal(await gate.promise, false);
     assert.equal(attempts(ctx).at(-1)?.outcome, "fail");
     assert.equal(attempts(ctx).at(-1)?.score, 0);
+  });
+});
+
+const PURPOSE_ASK = /WHY this snippet/;
+const OPEN_QUESTION = {
+  kind: "free-text",
+  question: "Why does total start acc at zero?",
+  referenceAnswer: "Otherwise the first addition would not be a number.",
+  criteria: [{ id: "c1", text: "Says what breaks without it.", hint: "Think about the first addition.", critical: false, accept: ["The first addition gives NaN"] }],
+  conceptTags: ["control-flow"],
+  flagged: false,
+};
+const CARD_KEY = "comprehensionGuard.recallCards";
+const TARGET = {
+  cardId: "a".repeat(32), projectUri: "file:///c%3A/w", projectName: "w", filePath: "a.js", unit: "total",
+  signature: "function total(items)", fingerprint: "f", value: 3, concept: "control-flow",
+};
+
+describe("a missed open question", () => {
+  /** A purpose question on a function whose review card has a six-day gap. */
+  function openGate(verdicts: ("pass" | "fail")[] = ["fail"]) {
+    const ctx = fakeContext();
+    const now = Date.now();
+    ctx.store.set(CARD_KEY, [{
+      concept: "control-flow", topic: "total", target: TARGET, ease: 2.5, intervalDays: 6, repetitions: 2,
+      dueAt: now - 1000, stability: 1, difficulty: 7, lastReview: now - 6 * 86_400_000,
+    }]);
+    server.handler = (req) => req.kind === "judge" ? ollamaReply(judgeJson(verdicts, ["c1"]))
+      : ollamaReply(PURPOSE_ASK.test(req.body) ? OPEN_QUESTION : MCQ_QUESTION);
+    const prepared = beginQuestion({
+      context: ctx as never, snippet: SNIPPET, language: "javascript", allowedKinds: ["multiple-choice", "free-text"],
+      goal: "purpose", concept: "control-flow", questionContext: "Called by:\n- function report(rows)",
+    });
+    const promise = runComprehensionGate(SNIPPET, ctx as never, "javascript", {
+      source: "agent", filePath: "C:/w/a.js", prepared, target: TARGET,
+    });
+    const card = () => (ctx.store.get(CARD_KEY) as { intervalDays: number; repetitions: number }[])[0];
+    const records = () => (ctx.store.get("comprehensionGuard.attempts") ?? []) as { goal?: string; mode: string; outcome: string; score?: number }[];
+    return { ctx, promise, card, records };
+  }
+  async function miss(panel: Awaited<ReturnType<typeof openPanel>>) {
+    const before = panel.feedback().length;
+    panel.fromWebview({ type: "submit", answer: GOOD_ANSWER });
+    await waitFor(() => panel.feedback().length > before, 3000, "miss feedback");
+  }
+  async function toTrace(panel: Awaited<ReturnType<typeof openPanel>>) {
+    panel.fromWebview({ type: "next_question" });
+    await waitFor(() => panel.questions().at(-1)?.questionText === MCQ_QUESTION.question, 3000, "the trace question");
+  }
+
+  test("a right trace keeps the code, records both, and moves the review card once", async () => {
+    const { ctx, promise, card, records } = openGate();
+    const panel = await openPanel();
+    assert.equal(panel.questions()[0].goalLabel, "Purpose");
+    await miss(panel);
+    assert.deepEqual(panel.feedback().at(-1)?.explanations, [], "the trace on the same code is still to come");
+    await toTrace(panel);
+    assert.equal(panel.questions().at(-1)?.goalLabel, "Code flow");
+    assert.deepEqual([card().intervalDays, card().repetitions], [6, 2], "the open miss alone does not move the card");
+    panel.fromWebview({ type: "submit", selectedIndex: MCQ_QUESTION.correctIndex });
+    await waitFor(() => panel.feedback().at(-1)?.passed === true, 3000, "correct screen");
+    assert.deepEqual(panel.feedback().at(-1)?.explanations, [
+      { question: OPEN_QUESTION.question, text: OPEN_QUESTION.referenceAnswer },
+    ]);
+    panel.fromWebview({ type: "next_question" });
+    assert.equal(await promise, true);
+    assert.deepEqual(records().map((row) => [row.goal, row.mode, row.outcome]), [["purpose", "free-text", "fail"], ["trace", "multiple-choice", "pass"]]);
+    assert.equal(card().intervalDays, 3);
+    const events = ctx.store.get("comprehensionGuard.reviewEvents") as { eventId: string; goal: string }[];
+    assert.deepEqual(events.map((event) => event.goal), ["purpose", "trace"]);
+    assert.notEqual(events[0].eventId, events[1].eventId);
+    assert.ok(server.requests.filter((request) => request.kind === "judge").every((request) => request.body.includes("function report(rows)")));
+    assert.ok(generateRequests().at(-1)!.body.includes(OPEN_QUESTION.question), "the trace is told what was already asked");
+  });
+
+  test("running out of tries leads to the trace, and missing that removes the code", async () => {
+    vscodeStub.settings.set("comprehensionGuard.maxFollowups", 1);
+    const { promise, card } = openGate();
+    const panel = await openPanel();
+    await miss(panel);
+    await miss(panel);
+    assert.equal(panel.feedback().at(-1)?.allowRetry, false);
+    assert.equal(panel.feedback().at(-1)?.allowNextQuestion, true);
+    assert.deepEqual(panel.feedback().at(-1)?.explanations, [], "the trace on the same code is still to come");
+    await toTrace(panel);
+    for (const selectedIndex of [0, 2]) {
+      const before = panel.feedback().length;
+      panel.fromWebview({ type: "submit", selectedIndex });
+      await waitFor(() => panel.feedback().length > before, 3000, "wrong option");
+    }
+    assert.deepEqual(panel.feedback().at(-1)?.explanations, [
+      { question: OPEN_QUESTION.question, text: OPEN_QUESTION.referenceAnswer },
+      { question: MCQ_QUESTION.question, text: MCQ_QUESTION.referenceAnswer },
+    ]);
+    panel.fromWebview({ type: "next_question" });
+    assert.equal(await promise, false);
+    assert.deepEqual([card().intervalDays, card().repetitions], [1, 0]);
+  });
+
+  test("closing the trace removes the code and counts as forgotten", async () => {
+    const { promise, card } = openGate();
+    const panel = await openPanel();
+    await miss(panel);
+    await toTrace(panel);
+    panel.dispose();
+    assert.equal(await promise, false);
+    assert.equal(card().repetitions, 0);
+  });
+
+  test("a disputed answer does not lower mastery", async () => {
+    const { ctx, promise, records } = openGate();
+    const row = { concept: "control-flow", mastery: 0.9, elo: 1000, attempts: 4, lastSeen: 1 };
+    ctx.store.set("comprehensionGuard.conceptMastery", [row]);
+    const panel = await openPanel();
+    await miss(panel);
+    panel.fromWebview({ type: "dispute", answer: GOOD_ANSWER });
+    assert.equal(await promise, true);
+    assert.equal(records().at(-1)?.score, 1);
+    assert.ok((ctx.store.get("comprehensionGuard.conceptMastery") as { mastery: number }[])[0].mastery >= 0.9);
+  });
+});
+
+describe("question goals", () => {
+  const ask = (goal: QuestionGoal | undefined, extra: object = {}) => generateQuestion({
+    context: fakeContext() as never, snippet: SNIPPET, language: "javascript", mode: "free-text", kind: "free-text", goal, concept: "recursion", ...extra,
+  });
+
+  test("a closed miss still ends the check when the tries run out", async () => {
+    vscodeStub.settings.set("comprehensionGuard.maxFollowups", 1);
+    const ctx = fakeContext();
+    script(() => ollamaReply(judgeJson(["fail", "fail"])));
+    const gate = startGate(ctx);
+    const panel = await openPanel();
+    for (let tries = 1; tries <= 2; tries += 1) {
+      panel.fromWebview({ type: "submit", answer: NONSENSE_ANSWER });
+      await waitFor(() => panel.feedback().length === tries, 3000, "miss " + tries);
+    }
+    panel.fromWebview({ type: "next_question" });
+    assert.equal(await gate.promise, false);
+    assert.equal(panel.questions().length, 1);
+    assert.equal(attempts(ctx).length, 1);
+  });
+
+  test("a goal the snippet cannot support becomes a trace", async () => {
+    server.handler = (req) => ollamaReply(PURPOSE_ASK.test(req.body) ? { ...OPEN_QUESTION, flagged: true } : FREE_TEXT_QUESTION);
+    const question = await ask("purpose");
+    assert.equal(question.goal, "trace");
+    assert.equal(question.question, FREE_TEXT_QUESTION.question);
+    assert.equal(generateRequests().length, 2);
+  });
+
+  test("an open question without example answers is written again", async () => {
+    let written = 0;
+    server.handler = () => {
+      written += 1;
+      return ollamaReply(written === 1 ? { ...OPEN_QUESTION, criteria: [{ ...OPEN_QUESTION.criteria[0], accept: [] }] } : OPEN_QUESTION);
+    };
+    const question = await ask("purpose");
+    assert.equal(written, 2);
+    assert.equal(question.goal, "purpose");
+    assert.equal(question.criteria[0].critical, true, "an open rubric is all critical");
+  });
+
+  test("the cache keeps goals and context apart, and unusable tags become the planned concept", async () => {
+    server.handler = (req) => ollamaReply(PURPOSE_ASK.test(req.body) ? OPEN_QUESTION : { ...FREE_TEXT_QUESTION, conceptTags: ["vibes"] });
+    assert.deepEqual((await ask("trace")).conceptTags, ["recursion"]);
+    await ask(undefined);
+    assert.equal(generateRequests().length, 1);
+    assert.equal((await ask("purpose")).goal, "purpose");
+    await ask("purpose", { questionContext: "Called by:\n- function report(rows)" });
+    assert.equal(generateRequests().length, 3);
   });
 });
 
@@ -428,7 +604,7 @@ describe("misgrade report while offline", () => {
     assert.equal(attempts.at(-1)?.outcome, "disputed");
   });
 
-  test("BUG: report URL accepts but never answers: dispute hangs the quiz (no timeout on this fetch)", async () => {
+  test("a hung report upload still counts the disputed answer as correct", async () => {
     vscodeStub.settings.set("comprehensionGuard.misgradeReportUrl", server.base + "/report");
     const ctx = fakeContext();
     const { gate, panel } = await reachDispute(ctx);
@@ -437,5 +613,8 @@ describe("misgrade report while offline", () => {
     assert.equal(await gate.promise, true);
     assert.equal(panel.disposed, true);
     assert.equal((ctx.store.get("comprehensionGuard.misgradeReports") as unknown[]).length, 1, "local copy kept");
+    const attempts = (ctx.store.get("comprehensionGuard.attempts") as { outcome: string; passed: boolean }[]) ?? [];
+    assert.equal(attempts.at(-1)?.outcome, "disputed");
+    assert.equal(attempts.at(-1)?.passed, true);
   });
 });

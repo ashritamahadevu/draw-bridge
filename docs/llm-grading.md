@@ -46,6 +46,24 @@ The setup is a classic "LLM-as-judge": a candidate response (here, the student's
 
 Scale the number and depth of questions with snippet size and complexity (1 question for ~200 chars, 2-3 for large insertions). **Mix in MCQ**, which is graded deterministically so judge error is zero. Write distractors from *specific misconceptions* (off-by-one, mutation vs copy, sync vs async ordering, shadowing). Use free response for bigger or riskier snippets, or as a follow-up when an MCQ is answered wrongly.
 
+### 2a-1. Goals (implemented)
+
+What a question tests (its **goal**) is separate from its format (**kind**) and its subject (**concept**). The policy is in [src/sizing/goals.ts](../src/sizing/goals.ts), and the wording is `GOAL_PROMPTS` in [src/llm.ts](../src/llm.ts).
+
+| Goal | What the critical criterion requires |
+|---|---|
+| `trace` | The outcome |
+| `failure` | The visible effect in the named situation |
+| `complexity` | How the work grows, or what causes it. Plain words count as much as big-O |
+| `purpose` | What would go wrong without it. Restating what the code does fails |
+| `change` | An edit in a place that works, with the required effect. Any such edit passes |
+| `tradeoff` | A concrete situation, tied to this code, where the named alternative wins, and why |
+
+- **Open goals** are `purpose`, `tradeoff`, and written `change` questions. Every criterion is critical, and each has `accept`: 2-3 example answers. The judge is told they are examples and not a full list. Feedback that contains one is not shown.
+- The generator and the judge get the same `<context>` block from [src/sizing/questionContext.ts](../src/sizing/questionContext.ts). It is treated as untrusted data, like the student's answer.
+- If the model flags a question, because the snippet cannot support that goal, it is written again as a `trace`.
+- A missed open question is followed by a `trace` on the same function. Both are recorded, and the function's review card moves once: `slipped` if the trace is right, `forgot` if not.
+
 ### 2b. Rubric authoring rules
 
 Each free-response question ships with a hidden reference answer and **2-6 atomic binary criteria** (hard cap ~8).

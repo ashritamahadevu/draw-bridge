@@ -36,7 +36,7 @@ export class Range {
   constructor(public start: Position, public end: Position) {}
 }
 
-export const ViewColumn = { Active: -1, Beside: -2, One: 1 };
+export const ViewColumn = { Active: -1, Beside: -2, One: 1, Two: 2 };
 export const TextEditorRevealType = { Default: 0, InCenter: 1, InCenterIfOutsideViewport: 2, AtTop: 3 };
 export class RelativePattern { constructor(public base: string, public pattern: string) {} }
 

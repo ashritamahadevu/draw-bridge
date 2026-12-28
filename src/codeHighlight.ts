@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { unitLines } from "./unitRange";
 
 /** Marks the lines a question is about. The caller disposes it once, when the check ends. */
 export function highlightCode(editor: vscode.TextEditor, range: vscode.Range): vscode.Disposable {
@@ -13,11 +14,19 @@ export function highlightCode(editor: vscode.TextEditor, range: vscode.Range): v
   return decoration;
 }
 
-/** Opens a file beside the quiz, scrolls to the lines, and highlights them. */
-export async function showCode(filePath: string, startLine: number, endLine: number): Promise<vscode.Disposable> {
+/**
+ * Opens a file beside the quiz, scrolls to the lines, and highlights them.
+ * With no file open, the quiz takes the first column, and the code must not cover it.
+ */
+export async function showCode(
+  filePath: string,
+  startLine: number,
+  endLine: number,
+  quizColumn?: vscode.ViewColumn,
+): Promise<vscode.Disposable> {
   const document = await vscode.workspace.openTextDocument(vscode.Uri.file(filePath));
   const editor = await vscode.window.showTextDocument(document, {
-    viewColumn: vscode.ViewColumn.One,
+    viewColumn: quizColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One,
     preview: false,
     preserveFocus: true,
   });
@@ -26,4 +35,20 @@ export async function showCode(filePath: string, startLine: number, endLine: num
   const range = new vscode.Range(new vscode.Position(start, 0), document.lineAt(end).range.end);
   editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
   return highlightCode(editor, range);
+}
+
+/** The lines of one unit in the open document, even if the planned line numbers were counted on a snippet. */
+export function rangeForUnit(
+  document: vscode.TextDocument,
+  code: string,
+  startLine?: number,
+  endLine?: number,
+): vscode.Range | undefined {
+  const lines = unitLines(document.getText(), code, startLine, endLine);
+  if (!lines) {
+    return undefined;
+  }
+  const start = Math.min(Math.max(0, lines.startLine - 1), document.lineCount - 1);
+  const end = Math.min(Math.max(start, lines.endLine - 1), document.lineCount - 1);
+  return new vscode.Range(new vscode.Position(start, 0), document.lineAt(end).range.end);
 }

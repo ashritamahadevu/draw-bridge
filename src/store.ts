@@ -96,12 +96,28 @@ export async function saveMisgradeReport(
   }
 
   try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(report),
-      signal: AbortSignal.timeout(1500),
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let response: Response;
+    try {
+      response = await Promise.race([
+        fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(report),
+          signal: controller.signal,
+        }),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(new Error("report timeout")), 1500);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      if (timeout) {
+        clearTimeout(timeout);
+      }
+    }
     if (!response.ok) {
       return { sent: false, detail: "Saved locally. The report URL returned " + response.status + "." };
     }

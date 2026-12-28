@@ -1,3 +1,5 @@
+import type { QuestionGoal } from "../types";
+
 export type BktParams = {
   prior: number;
   learn: number;
@@ -55,6 +57,38 @@ export function nextMastery(mastery: number, score: number, params: BktParams): 
   const givenWrong = pWrong <= 0 ? pL : (pL * slip) / pWrong;
   const given = s * givenCorrect + (1 - s) * givenWrong;
   return clamp01(given + (1 - given) * learn);
+}
+
+/**
+ * How often the grader is wrong about each goal. Open answers are harder to grade, so they move mastery less.
+ * Starting guesses until `npm run eval:judge` has enough labeled rows per goal to replace them.
+ */
+const GRADER_ERRORS: Record<QuestionGoal, { falseFail: number; falsePass: number }> = {
+  trace: { falseFail: DEFAULT_FALSE_FAIL, falsePass: DEFAULT_FALSE_PASS },
+  failure: { falseFail: DEFAULT_FALSE_FAIL, falsePass: DEFAULT_FALSE_PASS },
+  complexity: { falseFail: DEFAULT_FALSE_FAIL, falsePass: DEFAULT_FALSE_PASS },
+  change: { falseFail: 0.15, falsePass: 0.35 },
+  purpose: { falseFail: 0.15, falsePass: 0.35 },
+  tradeoff: { falseFail: 0.2, falsePass: 0.4 },
+};
+
+export function graderErrors(goal: QuestionGoal | undefined): { falseFail: number; falsePass: number } {
+  return GRADER_ERRORS[goal ?? "trace"];
+}
+
+/**
+ * Mastery after one graded check.
+ * A graded explanation never scores a full 1, so near the top the blend alone would lower mastery for a
+ * right answer. A pass keeps what was there. Multiple choice after retries may still lower it.
+ */
+export function masteryAfterCheck(
+  prior: number,
+  score: number,
+  check: { passed: boolean; multipleChoice: boolean },
+): number {
+  const guess = check.multipleChoice ? MCQ_GUESS : DEFAULT_BKT.guess;
+  const next = nextMastery(prior, score, { ...DEFAULT_BKT, guess });
+  return check.passed && !check.multipleChoice ? Math.max(clamp01(prior), next) : next;
 }
 
 /** Relative ability. A surprising score moves the rating more. */

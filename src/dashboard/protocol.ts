@@ -1,5 +1,7 @@
 /** Shared by the extension and desktop receiver. No VS Code/Electron imports. */
 
+import type { QuestionGoal } from "../types";
+
 export type CheckOutcome = "pass" | "fail" | "bypass" | "explained" | "disputed" | "ungraded";
 export type CheckShape = "general" | "chunk";
 export type GitSnapshot = {
@@ -31,6 +33,8 @@ export type ReviewEvent = Envelope & {
   score: number | null;
   source: string;
   mode: string;
+  /** What the question tested. Absent on older events. */
+  goal?: QuestionGoal;
   shape: CheckShape;
   groupId: string;
   filePath: string | null;
@@ -227,6 +231,8 @@ export function isReviewEvent(v: unknown): v is ReviewEvent {
     && scoreOrNull(v.score, v.outcome)
     && str(v.source, 100)
     && str(v.mode, 100)
+    // Any short name is accepted, so a newer editor can add a goal without its reviews being refused.
+    && (v.goal === undefined || str(v.goal, 40))
     && typeof v.shape === "string" && shapes.has(v.shape)
     && str(v.groupId, 100) && v.groupId.length > 0
     && (v.filePath === null || (str(v.filePath, 2000) && isRelativePath(v.filePath)))

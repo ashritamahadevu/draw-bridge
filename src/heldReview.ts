@@ -1,11 +1,13 @@
 import type { AgentEdit } from "./agentProtocol";
 import { normPath } from "./agentProtocol";
 import { analyzeFile } from "./sizing/analyze";
-import { chunkSizeFor, planPreset, type LearnerPreferences } from "./sizing/chunkPolicy";
+import { chunkSizeFor, conceptOf, planPreset, type LearnerPreferences } from "./sizing/chunkPolicy";
+import { allowedKindsFor, planGoals } from "./sizing/goals";
 import { draftPlan } from "./sizing/plan";
+import { questionContext } from "./sizing/questionContext";
 import { unitsTouchedByEdit } from "./sizing/touched";
 import type { QuestionType, UnitFact } from "./sizing/types";
-import type { QuestionKind } from "./types";
+import type { QuestionGoal, QuestionKind } from "./types";
 
 /**
  * How a finished agent change is checked.
@@ -24,6 +26,9 @@ export type CodeChunk = {
   fact: UnitFact;
   /** Unset. The model chooses the question kind. */
   questionType?: QuestionType;
+  goal: QuestionGoal;
+  concept: string;
+  context: string;
 };
 
 export type PlannedCheck = {
@@ -66,13 +71,15 @@ export function collapseEdits(edits: readonly AgentEdit[]): AgentEdit[] {
 /**
  * Questions for a finished change.
  * Tree-sitter scores the generated units, and `draftPlan` picks how many fit
- * the preset and which type each one is. Units that score zero are left out.
+ * the preset. Units that score zero are left out. `planGoals` then picks what each
+ * question tests from the student's mastery. It never changes how many there are.
  */
 export async function planForEdits(
   edits: readonly AgentEdit[],
   prefs: LearnerPreferences,
 ): Promise<PlannedCheck> {
   const units: UnitFact[] = [];
+  const surroundings = new Map<UnitFact, { units: UnitFact[]; request?: string }>();
   let sawUnits = false;
   for (const edit of collapseEdits(edits)) {
     const source = edit.next ?? edit.restore?.next ?? edit.snippet;
@@ -83,31 +90,37 @@ export async function planForEdits(
     if (analysis.units.length > 0) {
       sawUnits = true;
     }
-    units.push(
-      ...unitsTouchedByEdit(analysis.units, {
-        snippet: edit.snippet,
-        hunks: edit.hunks,
-        created: edit.created,
-      }),
-    );
+    const touched = unitsTouchedByEdit(analysis.units, {
+      snippet: edit.snippet,
+      hunks: edit.hunks,
+      created: edit.created,
+    });
+    for (const unit of touched) {
+      surroundings.set(unit, { units: analysis.units, request: edit.userPrompt?.trim() || undefined });
+    }
+    units.push(...touched);
   }
   const plan = draftPlan(units, planPreset(prefs));
-  const chunks: CodeChunk[] = [];
-  for (const slot of plan.slots) {
+  const planned = plan.slots.flatMap((slot) => {
     const fact = units.find((unit) => unit.file === slot.file && unit.unit === slot.unit);
-    if (!fact) {
-      continue;
-    }
-    chunks.push({
-      filePath: fact.file,
-      unit: fact.unit,
-      code: fact.code,
-      startLine: fact.startLine,
-      endLine: fact.endLine,
-      fact,
-      questionType: slot.type,
-    });
-  }
+    return fact ? [{ slot, fact, around: surroundings.get(fact) }] : [];
+  });
+  const goals = planGoals(
+    planned.map(({ fact, around }) => ({ unit: fact, hasRequest: around?.request !== undefined })),
+    prefs,
+  );
+  const chunks = planned.map(({ slot, fact, around }, index): CodeChunk => ({
+    filePath: fact.file,
+    unit: fact.unit,
+    code: fact.code,
+    startLine: fact.startLine,
+    endLine: fact.endLine,
+    fact,
+    questionType: slot.type,
+    goal: goals[index],
+    concept: conceptOf(fact),
+    context: questionContext(fact, around?.units ?? [], around?.request),
+  }));
   return { chunks, sawUnits };
 }
 
@@ -117,6 +130,11 @@ export type ReviewTarget = {
   unit: string;
   startLine?: number;
   endLine?: number;
+  /** These are absent when the whole change is one question. It is then a trace. */
+  goal?: QuestionGoal;
+  concept?: string;
+  context?: string;
+  fact?: UnitFact;
 };
 
 /**
@@ -135,6 +153,10 @@ export function reviewTargets(
       unit: chunk.unit,
       startLine: chunk.startLine,
       endLine: chunk.endLine,
+      goal: chunk.goal,
+      concept: chunk.concept,
+      context: chunk.context,
+      fact: chunk.fact,
     }));
   }
   const code = whole.code.trim();
@@ -146,6 +168,21 @@ export function reviewTargets(
     filePath: whole.filePath,
     unit: whole.filePath,
   }];
+}
+
+/** What to ask about a target: its goal, and the formats this student may get for it. */
+export function questionFocus(target: ReviewTarget, prefs: LearnerPreferences): {
+  allowedKinds: QuestionKind[];
+  goal?: QuestionGoal;
+  concept?: string;
+  questionContext?: string;
+} {
+  return {
+    allowedKinds: allowedKindsFor(target.goal ?? "trace", prefs, { unit: target.fact }),
+    goal: target.goal,
+    concept: target.concept,
+    questionContext: target.context,
+  };
 }
 
 /** The model kind that asks for the type the plan selected. */

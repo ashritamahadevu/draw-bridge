@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
-import { checkShapeFor, planForEdits, reviewTargets } from "./heldReview";
+import { checkShapeFor, planForEdits, questionFocus, reviewTargets } from "./heldReview";
 import { readLearnerPreferences, saveCheckPreset } from "./learnerPrefs";
 import { targetFor } from "./memory/reviewTarget";
 import { chooseCheckPreset } from "./quizPanel";
+import { rangeForUnit } from "./codeHighlight";
 import { beginQuestion, runComprehensionGate, type GateMeta } from "./quiz";
 
 const LANGUAGE_EXT: Record<string, string> = {
@@ -74,15 +75,8 @@ export async function runPlannedGate(
   const shape = checkShapeFor(prefs);
   const targets = reviewTargets(chunks, { code: snippet, filePath });
   const groupId = meta.groupId ?? randomUUID();
-  const questions = targets.map((target, index) =>
-    beginQuestion(
-      context,
-      target.code,
-      language,
-      undefined,
-      target.filePath,
-      prefs.preset,
-    ),
+  const questions = targets.map((target) =>
+    beginQuestion({ context, snippet: target.code, language, ...questionFocus(target, prefs) }),
   );
   for (let index = 0; index < targets.length; index += 1) {
     const target = targets[index];
@@ -93,7 +87,9 @@ export async function runPlannedGate(
       );
     }
     const range = meta.editor
-      ? unitRange(meta.editor, target.startLine, target.endLine) ?? meta.range
+      ? rangeForUnit(meta.editor.document, target.code, target.startLine, target.endLine)
+        ?? unitRange(meta.editor, target.startLine, target.endLine)
+        ?? meta.range
       : meta.range;
     const passed = await runComprehensionGate(target.code, context, language, {
       ...meta,

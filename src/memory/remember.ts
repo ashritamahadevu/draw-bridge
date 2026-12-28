@@ -1,11 +1,11 @@
 import * as vscode from "vscode";
-import type { AttemptRecord, ConceptMastery, FileKnowledge, RecallCard, ReviewTarget } from "../types";
+import type { AttemptRecord, ConceptMastery, FileKnowledge, GoalProgress, QuestionGoal, RecallCard, ReviewTarget } from "../types";
 import {
   DEFAULT_BKT,
-  MCQ_GUESS,
   discountJudgeScore,
+  graderErrors,
+  masteryAfterCheck,
   nextElo,
-  nextMastery,
 } from "./bkt";
 import { deservesCard, labelOf, openProject } from "./reviewTarget";
 import { advanceCard, newCard, type RecallOutcome } from "./scheduler";
@@ -13,6 +13,7 @@ import { recordFile, recordMastery, recordProfile, recordRecallCard, recordRevie
 import { queueCard, queueFileKnowledge, queueMastery, queueProfile, queueReview } from "./sync";
 
 const MASTERY_KEY = "comprehensionGuard.conceptMastery";
+const GOAL_KEY = "comprehensionGuard.goalProgress";
 const CARD_KEY = "comprehensionGuard.recallCards";
 const PROFILE_KEY = "comprehensionGuard.profile";
 const FILE_KEY = "comprehensionGuard.fileKnowledge";
@@ -20,6 +21,38 @@ const FILE_KEY = "comprehensionGuard.fileKnowledge";
 export function getMastery(context: vscode.ExtensionContext): ConceptMastery[] {
   const raw = context.globalState.get<ConceptMastery[]>(MASTERY_KEY, []);
   return Array.isArray(raw) ? raw : [];
+}
+
+/** Mastery at which an older row, saved before goals were tracked, counts as a passed trace. */
+const PROVEN_BEFORE_GOALS = 0.7;
+
+/**
+ * Goals tried and passed under each concept. It stays on this computer.
+ * Every check before goals existed was a trace, so an older mastery row counts as one.
+ */
+export function getGoalProgress(context: vscode.ExtensionContext): Record<string, GoalProgress> {
+  const saved = context.globalState.get<Record<string, GoalProgress>>(GOAL_KEY, {});
+  const progress: Record<string, GoalProgress> = { ...saved };
+  for (const row of getMastery(context)) {
+    if (!progress[row.concept] && row.attempts > 0) {
+      progress[row.concept] = {
+        trace: { attempts: row.attempts, passes: row.mastery >= PROVEN_BEFORE_GOALS ? 1 : 0, lastSeen: row.lastSeen },
+      };
+    }
+  }
+  return progress;
+}
+
+function withGoal(progress: GoalProgress, goal: QuestionGoal, passed: boolean, now: number): GoalProgress {
+  const prior = progress[goal];
+  return {
+    ...progress,
+    [goal]: {
+      attempts: (prior?.attempts ?? 0) + 1,
+      passes: (prior?.passes ?? 0) + (passed ? 1 : 0),
+      lastSeen: now,
+    },
+  };
 }
 
 export function getCards(context: vscode.ExtensionContext): RecallCard[] {
@@ -143,11 +176,15 @@ export async function rememberCheck(
   const score = record.score ?? (record.passed ? 1 : 0);
   const now = record.timestamp;
   const mastery = getMastery(context);
+  // Read before the rows below change, or this check would also count as an older one.
+  const progress = getGoalProgress(context);
 
   for (const concept of tags) {
     const prior = mastery.find((row) => row.concept === concept);
-    const guess = record.mode === "multiple-choice" ? MCQ_GUESS : DEFAULT_BKT.guess;
-    const next = nextMastery(prior?.mastery ?? DEFAULT_BKT.prior, score, { ...DEFAULT_BKT, guess });
+    const next = masteryAfterCheck(prior?.mastery ?? DEFAULT_BKT.prior, score, {
+      passed: record.passed,
+      multipleChoice: record.mode === "multiple-choice",
+    });
     const elo = nextElo(prior?.elo ?? 1000, score);
     const rounded = Math.round(next * 1000) / 1000;
     if (firstMastery === undefined) {
@@ -171,6 +208,11 @@ export async function rememberCheck(
   }
 
   await context.globalState.update(MASTERY_KEY, mastery);
+  // The planner looks up the function's own concept, which the model's tags may leave out.
+  for (const concept of new Set([...(record.concept ? [record.concept] : []), ...tags])) {
+    progress[concept] = withGoal(progress[concept] ?? {}, record.goal ?? "trace", record.passed, now);
+  }
+  await context.globalState.update(GOAL_KEY, progress);
   if (record.target && options.schedule !== false) {
     await scheduleReview(context, record.target, record.passed ? "remembered" : "forgot", score, now, record.conceptTags[0]);
   }
@@ -220,6 +262,7 @@ export type ReviewEvent = {
   eventKind: "check" | "recall" | "bypass" | "explain";
   source?: string;
   mode?: string;
+  goal?: QuestionGoal;
   shape?: "general" | "chunk";
   groupId?: string;
   score?: number;
@@ -267,6 +310,7 @@ export async function logReview(context: vscode.ExtensionContext, event: ReviewE
     score: outcome === "bypass" || outcome === "explained" || outcome === "ungraded" ? null : event.score ?? null,
     source: event.source ?? "unknown",
     mode: event.mode ?? "free-text",
+    goal: event.goal,
     shape: event.shape,
     groupId: event.groupId,
     filePath: event.filePath,
@@ -279,7 +323,7 @@ function randomId(): string {
   return Math.random().toString(16).slice(2) + Date.now().toString(16);
 }
 
-export function gradedScore(record: Pick<AttemptRecord, "mode" | "passed" | "criterionResults">): number {
+export function gradedScore(record: Pick<AttemptRecord, "mode" | "passed" | "criterionResults" | "goal">): number {
   if (record.mode === "multiple-choice") {
     return record.passed ? 1 : 0;
   }
@@ -289,7 +333,8 @@ export function gradedScore(record: Pick<AttemptRecord, "mode" | "passed" | "cri
     ? (record.passed ? 1 : 0)
     : applicable.filter((item) => item.verdict === "pass").length / applicable.length;
   const passed = raw >= 0.5;
-  const discounted = discountJudgeScore(passed);
+  const { falseFail, falsePass } = graderErrors(record.goal);
+  const discounted = discountJudgeScore(passed, falseFail, falsePass);
   return raw === 0 || raw === 1 ? discounted : raw * discounted + (1 - raw) * (1 - discounted);
 }
 

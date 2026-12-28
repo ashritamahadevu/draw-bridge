@@ -1,19 +1,21 @@
 import * as vscode from "vscode";
 import { showCode } from "./codeHighlight";
 import { readLearnerPreferences } from "./learnerPrefs";
-import { allowedKindsForPreset, fallbackKindForPreset, generateQuestion, getJudgeConfigId } from "./llm";
+import { generateQuestion, getJudgeConfigId } from "./llm";
 import { dueCards, findCard, getCards, getMastery, moveCard, retireCard, type FunctionCard } from "./memory/remember";
 import { plannedQuestions } from "./memory/reviewBudget";
 import { labelOf, locate, openProject, type Located } from "./memory/reviewTarget";
 import { modelKindFor } from "./heldReview";
-import { hasSteps, questionKind, type LearnerPreferences } from "./sizing/chunkPolicy";
+import { conceptOf, questionKind, type LearnerPreferences } from "./sizing/chunkPolicy";
+import { allowedKindsFor, fallbackKind, nextReviewGoal } from "./sizing/goals";
+import { questionContext } from "./sizing/questionContext";
 import type { UnitFact } from "./sizing/types";
 import { state } from "./state";
 import { recordPrepSet } from "./dashboard/service";
 import { queuePrepSet } from "./memory/sync";
 import { searchCode } from "./memory/rag";
 import { runSession } from "./quiz";
-import type { GeneratedQuestion, QuestionKind } from "./types";
+import type { GeneratedQuestion, QuestionGoal, QuestionKind } from "./types";
 import { hasFeature } from "./license/entitlement";
 import { offerUpgrade } from "./license/session";
 
@@ -144,15 +146,24 @@ async function offerToOpenProject(context: vscode.ExtensionContext, card: Functi
   await vscode.commands.executeCommand("vscode.openFolder", folder, { forceNewWindow: true });
 }
 
-/** The first kind suits the function and the student. Later questions take turns, so a follow-up is never the same kind. */
-export function reviewKinds(fact: UnitFact, prefs: LearnerPreferences): QuestionKind[] {
-  const usable = allowedKindsForPreset(prefs.preset).filter(
-    // A review reads the student's real file and must not plant a bug in it.
-    (kind) => kind !== "debug" && (kind !== "ordering" || hasSteps(fact)),
-  );
+/**
+ * The format of the next review question, given the formats already used.
+ * The first one suits the function and the student. A later one is a format not used yet, when the goal has one.
+ */
+export function reviewKind(
+  fact: UnitFact,
+  prefs: LearnerPreferences,
+  goal: QuestionGoal,
+  used: readonly QuestionKind[],
+): QuestionKind {
+  // A review reads the student's real file and must not plant a bug in it.
+  const usable = allowedKindsFor(goal, prefs, { unit: fact, debug: false });
   const preferred = modelKindFor(questionKind(fact, prefs));
-  const first = usable.includes(preferred) ? preferred : fallbackKindForPreset(prefs.preset);
-  return [first, ...usable.filter((kind) => kind !== first)];
+  const first = usable.includes(preferred) ? preferred : fallbackKind(usable);
+  const order = [first, ...usable.filter((kind) => kind !== first)];
+  return order.find((kind) => !used.includes(kind))
+    ?? order.find((kind) => kind !== used.at(-1))
+    ?? first;
 }
 
 /** Older desktop builds link by name. A name shared by two functions is not enough to pick one. */
@@ -194,16 +205,21 @@ async function reviewFunction(context: vscode.ExtensionContext, card: FunctionCa
     );
     return;
   }
-  const { fact, target, absolutePath } = located;
-  const kinds = reviewKinds(fact, readLearnerPreferences(context));
+  const { fact, units, target, absolutePath } = located;
+  const prefs = readLearnerPreferences(context);
+  const around = questionContext(fact, units);
   const write = (asked: GeneratedQuestion[]): Promise<GeneratedQuestion> => {
-    const kind = kinds[asked.length % kinds.length];
+    const goal = nextReviewGoal(fact, prefs, asked.map((question) => question.goal ?? "trace"));
+    const kind = reviewKind(fact, prefs, goal, asked.map((question) => question.kind));
     return generateQuestion({
       context,
       snippet: fact.code,
       language: fact.language,
       mode: kind === "free-text" ? "free-text" : "multiple-choice",
       kind,
+      goal,
+      concept: conceptOf(fact),
+      questionContext: around,
       avoid: asked.map((question) => question.question),
     });
   };
@@ -231,7 +247,7 @@ async function reviewFunction(context: vscode.ExtensionContext, card: FunctionCa
       target,
       planned: plannedQuestions(target.value, card),
       next: write,
-      reveal: () => showCode(absolutePath, fact.startLine, fact.endLine),
+      reveal: (quizColumn) => showCode(absolutePath, fact.startLine, fact.endLine, quizColumn),
     },
   });
 }

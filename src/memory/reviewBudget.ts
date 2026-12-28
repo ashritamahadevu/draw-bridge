@@ -22,7 +22,12 @@ export type ReviewResult = {
   solved: boolean;
   /** 1 when right first time, otherwise the credit earned. Null when the grader could not decide. */
   score: number | null;
+  /** More than one good answer, such as a tradeoff. Missing one is weaker evidence of forgetting. */
+  open?: boolean;
 };
+
+/** Credit for missing an open question and then tracing the same function correctly. */
+export const STEPPED_DOWN_CREDIT = 0.5;
 
 export function plannedQuestions(value: number, card: Pick<RecallCard, "repetitions" | "lastReview">): number {
   let count = value >= THREE_QUESTIONS_AT ? 3 : value >= TWO_QUESTIONS_AT ? 2 : 1;
@@ -63,8 +68,13 @@ export function reviewOutcome(results: readonly ReviewResult[]): { outcome: Reca
   if (graded.length === 0) {
     return undefined;
   }
-  const score = Math.min(...graded.map((result) => result.score));
-  if (isForgotten(results) || graded.some((result) => !result.solved)) {
+  // The student could not argue the design, but still knows what the function does.
+  const settled = graded.map((result, index) =>
+    result.open && !result.solved && graded.slice(index + 1).some((later) => !later.open && later.solved)
+      ? { ...result, solved: true, score: STEPPED_DOWN_CREDIT }
+      : result);
+  const score = Math.min(...settled.map((result) => result.score));
+  if (isForgotten(results) || settled.some((result) => !result.solved)) {
     return { outcome: "forgot", score };
   }
   return { outcome: graded.some((result) => result.missed) ? "slipped" : "remembered", score };
