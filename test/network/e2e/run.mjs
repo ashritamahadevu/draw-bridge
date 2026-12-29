@@ -43,6 +43,7 @@ writeFileSync(
       "telemetry.telemetryLevel": "off",
       "files.autoSave": "off",
       "comprehensionGuard.provider": "ollama",
+      "comprehensionGuard.quizNotifications": false,
     },
     null,
     2,

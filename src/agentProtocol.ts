@@ -32,6 +32,12 @@ const CODEX_PAUSE_MATCHER = CODEX_MATCHER;
 /** Gemini CLI matchers are regular expressions. */
 const GEMINI_MATCHER = "write_file|replace|run_shell_command|Shell";
 const GEMINI_PAUSE_MATCHER = GEMINI_MATCHER;
+/**
+ * Claude Code and Codex show this while the pause hook runs. The hook also runs briefly
+ * when no quiz is open, so the wording has to be true then too.
+ */
+const PAUSE_STATUS_MESSAGE = "DrawBridge: if a quiz is open in your editor, answer it to continue";
+
 /** Gemini counts hook timeouts in milliseconds. Claude and Codex count seconds. */
 const GEMINI_NOTIFY_TIMEOUT_MS = 30_000;
 const GEMINI_PAUSE_TIMEOUT_MS = 600_000;
@@ -708,7 +714,8 @@ export function planHookInstall(opts: {
     "Codex",
     path.join(opts.homeDir, ".codex", "hooks.json"),
     opts.codex,
-    (value) => mergeCodexHooks(value, command, pauseCommand),
+    // Codex skips a changed hook until the user trusts it again, so an automatic upgrade leaves the message out.
+    (value) => mergeCodexHooks(value, command, pauseCommand, opts.upgradeOnly ? undefined : PAUSE_STATUS_MESSAGE),
   );
   merge(
     "Cursor",
@@ -1218,7 +1225,7 @@ function mergeClaudeSettings(
   // PostToolUse does not run for a command that exits with an error, and it may still have written files.
   changed = upsertClaudeEvent(hooks, "PostToolUseFailure", command, true, CLAUDE_SHELL_MATCHER) || changed;
   if (pauseCommand) {
-    changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, CLAUDE_PAUSE_MATCHER) || changed;
+    changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, CLAUDE_PAUSE_MATCHER, 600, PAUSE_STATUS_MESSAGE) || changed;
   }
   return { next: root, changed };
 }
@@ -1374,13 +1381,14 @@ function mergeCodexHooks(
   value: unknown,
   command: string,
   pauseCommand?: string,
+  statusMessage?: string,
 ): { next: unknown; changed: boolean } {
   const { root, hooks, changed: createdHooks } = hooksObject(value, "Codex hooks");
   let changed = createdHooks;
   changed = upsertClaudeEvent(hooks, "PreToolUse", command, false, CODEX_MATCHER) || changed;
   changed = upsertClaudeEvent(hooks, "PostToolUse", command, true, CODEX_MATCHER) || changed;
   if (pauseCommand) {
-    changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, CODEX_PAUSE_MATCHER) || changed;
+    changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, CODEX_PAUSE_MATCHER, 600, statusMessage) || changed;
   }
   return { next: root, changed };
 }
@@ -1541,11 +1549,17 @@ function upsertPauseHook(
   command: string,
   matcher: string,
   timeout = 600,
+  /** Shown by the agent while this hook runs. */
+  statusMessage?: string,
 ): boolean {
   const groups = Array.isArray(hooks[eventName]) ? [...(hooks[eventName] as unknown[])] : [];
   let found = false;
   let changed = !Array.isArray(hooks[eventName]);
   const extracted: Record<string, unknown>[] = [];
+  const refreshPause = (hook: Record<string, unknown>): Record<string, unknown> => ({
+    ...refreshHook(hook, command, false, timeout),
+    ...(statusMessage ? { statusMessage } : {}),
+  });
   const nextGroups = groups.map((group) => {
     const rec = asRecord(group);
     if (!rec || !Array.isArray(rec.hooks)) {
@@ -1560,7 +1574,7 @@ function upsertPauseHook(
         continue;
       }
       found = true;
-      const refreshed = refreshHook(item, command, false, timeout);
+      const refreshed = refreshPause(item);
       if (rec.matcher !== matcher) {
         extracted.push(refreshed);
         groupChanged = true;
@@ -1581,7 +1595,7 @@ function upsertPauseHook(
     return !rec || !Array.isArray(rec.hooks) || rec.hooks.length > 0;
   });
   if (!found || extracted.length > 0) {
-    const pauseHook = extracted[0] ?? refreshHook({}, command, false, timeout);
+    const pauseHook = extracted[0] ?? refreshPause({});
     const already = nextGroups.some((group) => {
       const rec = asRecord(group);
       return !!rec && rec.matcher === matcher && Array.isArray(rec.hooks) && rec.hooks.some((hook) => isPauseCommand(asRecord(hook)?.command));

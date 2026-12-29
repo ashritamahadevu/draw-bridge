@@ -64,6 +64,7 @@ import type { LearnerPreferences } from "./sizing/chunkPolicy";
 import { CheckOutcomes, GuidanceReminder, pauseDecision } from "./sizing/checkOutcome";
 import { pauseSessionId, type PauseWire } from "./sizing/pauseSession";
 import { ShellActivity, shellSignal, shellTouchesWorkspace } from "./shellActivity";
+import { alertQuizWaiting } from "./quizNotice";
 import { getCharThreshold, isEnabled, setQuizActive, state } from "./state";
 import { recordWorkspaceFiles } from "./workspaceScan";
 
@@ -164,6 +165,7 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
     for (const edit of batch) {
       holdPath(edit.filePath);
     }
+    const alert = alertQuizWaiting(context, batch.map((edit) => edit.filePath));
     try {
       const chosen = await chooseCheckPreset(context.extensionUri, readPreferences().preset);
       if (!chosen) {
@@ -215,6 +217,7 @@ export function registerAgentGuard(context: vscode.ExtensionContext): void {
         await revertEdit(edit);
       }
     } finally {
+      alert.dispose();
       setQuizActive(false);
       state.processing = false;
       reviewActive = false;

@@ -6,6 +6,8 @@ import { registerPasteGuard } from "./pasteGuard";
 import { registerAgentGuard } from "./agentGuard";
 import { registerEditGuard } from "./editGuard";
 import { setLogSink } from "./llm";
+import { OPEN_QUIZ_PATH } from "./quizNotice";
+import { revealOpenQuiz } from "./quizPanel";
 import { warmParsers } from "./sizing/parser";
 import { clearApiKey, setApiKey } from "./secrets";
 import { dueCards, getMastery, getProfile, saveProfile } from "./memory/remember";
@@ -43,7 +45,12 @@ export function activate(extension: vscode.ExtensionContext): void {
   context.subscriptions.push({ dispose: () => clearInterval(licenseTimer) });
   context.subscriptions.push(vscode.window.registerUriHandler({
     handleUri(uri) {
-      if (uri.path.replace(/^\//, "") !== "recall") return;
+      const target = uri.path.replace(/^\//, "");
+      if (target === OPEN_QUIZ_PATH) {
+        revealOpenQuiz();
+        return;
+      }
+      if (target !== "recall") return;
       const params = new URLSearchParams(uri.query);
       const cardId = parseRecallCardId(params.get("card"));
       const topic = parseRecallTopic(params.get("topic"));

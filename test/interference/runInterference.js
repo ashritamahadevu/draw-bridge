@@ -89,6 +89,7 @@ function baseSettings(title) {
     "prettier.requireConfig": false,
     "editor.inlineSuggest.enabled": true,
     "comprehensionGuard.provider": "openai",
+    "comprehensionGuard.quizNotifications": false,
   };
 }
 

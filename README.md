@@ -127,6 +127,10 @@ The notifier needs Node.js on your PATH (Node 20+, the same requirement as build
 
 What you should see: ask the agent to edit a source file with a change of at least `comprehensionGuard.charThreshold` characters (200 by default). The generated code stays in the quiz, not in the file, and the file stays locked. A correct answer or **Bypass** writes that code into the file. Closing or failing leaves the file without it.
 
+If you are working in another window when a check opens, Windows shows a notification that names the changed file, with one reminder after a minute. Clicking it opens the editor window that has the quiz. The editor may ask once whether the extension can open the link. If Windows notifications are turned off, the editor's taskbar button flashes instead. Turn this off with `comprehensionGuard.quizNotifications`. It does not run on macOS or Linux yet.
+
+Claude Code and Codex also show "if a quiz is open in your editor, answer it to continue" while the hook holds them. Claude Code gets this message when the extension updates. For Codex, run the install command again and trust the hook in `/hooks`, because Codex skips a changed hook until you do.
+
 If the editor was not running, the event waits in `~/.comprehension-guard/inbox` for about three minutes and is picked up when the extension activates.
 
 Files written by a terminal command are found by watching the workspace while the command runs, and are checked when it ends. A command that never reports its end stops counting after 30 minutes. When the extension starts, it records the source files in the workspace so a failed check can put them back. If it has no earlier copy of a file, such as one over 400,000 characters, it skips the check instead of risking the file. A failed check moves a file the agent created to the trash.

@@ -1635,6 +1635,23 @@ function getWebviewHtml(
 </html>`;
 }
 
+/** The check on screen now. Set while one is open. */
+let openPanel: vscode.WebviewPanel | undefined;
+
+/** Brings the open check to the front of its window. Does nothing when no check is open. */
+export function revealOpenQuiz(): void {
+  openPanel?.reveal();
+}
+
+function trackOpenPanel(panel: vscode.WebviewPanel): void {
+  openPanel = panel;
+  panel.onDidDispose(() => {
+    if (openPanel === panel) {
+      openPanel = undefined;
+    }
+  });
+}
+
 export function createQuizPanel(
   snippet: string,
   language: string,
@@ -1712,6 +1729,7 @@ export function createQuizPanel(
   };
 
   const wirePanel = (): void => {
+    trackOpenPanel(panel);
     panel.webview.onDidReceiveMessage((message: unknown) => {
       if (disposed || !message || typeof message !== "object") return;
       const msg = message as { type?: string; answer?: string; selectedIndex?: number; order?: number[] };
@@ -1954,6 +1972,7 @@ export function chooseCheckPreset(
       dot3: makeUri("a365e.svg"),
       dotEmpty: makeUri("a822a.svg"),
     };
+    trackOpenPanel(panel);
     let settled = false;
     const finish = (preset: "quick" | "standard" | "deep" | undefined) => {
       if (settled) return;

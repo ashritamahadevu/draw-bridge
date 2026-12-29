@@ -323,6 +323,8 @@ function writeUserSettings(userData: string): void {
   const settings = {
     "comprehensionGuard.enabled": true,
     "comprehensionGuard.charThreshold": 200,
+    // Scenario windows run in the background, so each one would notify the person running the tests. Set DRAWBRIDGE_TEST_NOTIFY=1 to try it.
+    "comprehensionGuard.quizNotifications": process.env.DRAWBRIDGE_TEST_NOTIFY === "1",
     "comprehensionGuard.provider": "openai",
     "workbench.startupEditor": "none",
     "workbench.enableExperiments": false,

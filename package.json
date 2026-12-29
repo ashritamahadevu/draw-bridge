@@ -219,6 +219,11 @@
           "default": true,
           "description": "While a comprehension check is open, pause the coding agent until the check finishes."
         },
+        "comprehensionGuard.quizNotifications": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send a Windows notification when an agent check opens while this window is in the background, and one reminder after a minute. When Windows notifications are turned off, the taskbar button flashes instead."
+        },
         "comprehensionGuard.checkPreset": {
           "type": "string",
           "enum": [
@@ -261,7 +266,7 @@
     "publish:desktop": "node scripts/publish-desktop.mjs",
     "install:cursor": "npm run package && node scripts/install-cursor.mjs",
     "eval:judge": "npx -y tsx eval/run.ts",
-    "test:agent": "npx -y tsx --test test/agentDetection.test.ts test/shellActivity.test.ts test/dogfood.test.ts && node --test scripts/cursor-ide.test.mjs",
+    "test:agent": "npx -y tsx --test test/agentDetection.test.ts test/shellActivity.test.ts test/quizAlert.test.ts test/dogfood.test.ts && node --test scripts/cursor-ide.test.mjs",
     "test:sizing": "npx -y tsx --test \"test/sizing/*.test.ts\"",
     "test:unit": "npm run test:network && npm run test:claude-walkthrough",
     "test:network": "npx -y tsx --test \"test/network/*.test.ts\"",

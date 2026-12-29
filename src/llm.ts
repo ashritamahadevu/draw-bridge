@@ -139,6 +139,11 @@ export function setLogSink(sink: (line: string) => void): void {
   logSink = sink;
 }
 
+/** Writes one line to the extension's output channel. */
+export function logLine(line: string): void {
+  logSink(line);
+}
+
 export type GenerateParams = {
   context: vscode.ExtensionContext;
   snippet: string;

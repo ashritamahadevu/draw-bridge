@@ -63,6 +63,7 @@ async function main() {
     JSON.stringify(
       {
         "comprehensionGuard.provider": "ollama",
+        "comprehensionGuard.quizNotifications": false,
         "comprehensionGuard.model": "mock",
         "comprehensionGuard.mode": "auto",
         "security.workspace.trust.enabled": false,
