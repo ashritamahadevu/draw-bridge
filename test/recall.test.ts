@@ -324,6 +324,95 @@ test("a miss adds a follow-up, and closing after it still counts the miss", asyn
   assert.equal(editorLog.at(-1), "clear");
 });
 
+type Shown = { explained?: boolean; allowNextQuestion?: boolean; explanations?: object[] };
+
+/** Waits for the screen that ends a review with a miss, and returns what it explains. */
+async function missedList(panel: { feedback(): object[] }): Promise<object[] | undefined> {
+  const last = () => panel.feedback().at(-1) as Shown | undefined;
+  await until(() => last()?.explained === true, "the explanations");
+  assert.equal(last()!.allowNextQuestion, false);
+  assert.ok(panel.feedback().slice(0, -1).every((item) => (item as Shown).explanations?.length === 0), "explained too early");
+  return last()!.explanations;
+}
+
+test("a follow-up that cannot be written still ends on the explanation, and a bypass skips it", async (t) => {
+  for (const bypass of [false, true]) {
+    const { root, context } = await setUp(t);
+    const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+    await dueCard(context, target);
+    let finish = (_next: null) => {};
+    const done = runSession(context as never, {
+      snippet: "def read(self): ...", language: "python", recall: true, questions: [ORDERING as GeneratedQuestion],
+      review: { target, planned: 1, next: () => new Promise((resolve) => { finish = resolve; }), reveal: async () => ({ dispose() {} }) },
+    });
+    const panel = await shown(1);
+    panel.fromWebview({ type: "submit", order: [1, 0, 2, 3] });
+    await until(() => panel.feedback().length > 0, "the miss");
+    panel.fromWebview({ type: "next_question" });
+    await until(() => panel.toWebview.some((item) => (item as { type?: string }).type === "writing"), "the wait for a question");
+    if (bypass) panel.fromWebview({ type: "bypass" });
+    finish(null);
+    if (!bypass) {
+      assert.deepEqual(await missedList(panel), [{ question: "Order?", text: "x" }]);
+      panel.fromWebview({ type: "next_question" });
+    }
+    await done;
+    assert.equal(panel.feedback().some((item) => (item as Shown).explained), !bypass);
+    assert.equal(cardOf(context, target)!.intervalDays, 1);
+  }
+});
+
+test("asking for the explanation shows it with earlier misses, then ends the review", async (t) => {
+  const { root, context } = await setUp(t);
+  fakeModel(t);
+  const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  const asked = (list: object[] | undefined) => list?.map((item) => (item as { question: string }).question);
+  const lastEvent = () => (context.store.get("comprehensionGuard.attempts") as { outcome: string }[]).at(-1)!.outcome;
+
+  // Before any answer: nothing is graded, so the card stays due. The code opens beside the explanation.
+  await tracedBefore(context, target);
+  await dueCard(context, target);
+  const before = cardOf(context, target);
+  const first = startRecall(context as never, target.cardId);
+  const panel = await shown(1);
+  assert.deepEqual(editorLog, ["panel"]);
+  panel.fromWebview({ type: "explain" });
+  assert.deepEqual(asked(await missedList(panel)), ["Question 1?"]);
+  assert.equal(panel.disposed, false);
+  assert.ok(editorLog.includes("show camera.py"));
+  panel.fromWebview({ type: "next_question" });
+  await first;
+  assert.equal(panel.disposed, true);
+  assert.equal(panel.questions().length, 1);
+  assert.equal(lastEvent(), "explained");
+  assert.deepEqual(cardOf(context, target), before);
+
+  // On the retry of a missed question: listed once, and the miss still counts.
+  panels.length = 0;
+  const second = startRecall(context as never, target.cardId);
+  const retry = await shown(1);
+  retry.fromWebview({ type: "submit", selectedIndex: 0 });
+  await until(() => retry.feedback().length > 0, "the miss");
+  retry.fromWebview({ type: "explain" });
+  assert.equal((await missedList(retry))?.length, 1);
+  retry.fromWebview({ type: "next_question" });
+  await second;
+  assert.equal(cardOf(context, target)!.repetitions, 0);
+
+  // On a later question: the earlier miss is explained too.
+  panels.length = 0;
+  const third = startRecall(context as never, target.cardId);
+  const later = await shown(1);
+  later.fromWebview({ type: "submit", selectedIndex: 0 });
+  await until(() => later.feedback().length > 0, "the miss");
+  later.fromWebview({ type: "next_question" });
+  await shown(3);
+  later.fromWebview({ type: "explain" });
+  assert.equal((await missedList(later))?.length, 2);
+  later.fromWebview({ type: "next_question" });
+  await third;
+});
+
 /** Runs a one-question review on a card with a six-day gap. */
 async function reviewWith(t: TestContext, question: object) {
   const { root, context } = await setUp(t);
@@ -351,6 +440,7 @@ test("a miss put right on a retry shortens the gap, by less when the first try w
   await mcq.reply({ type: "submit", selectedIndex: 1 });
   mcq.panel.fromWebview({ type: "next_question" });
   await mcq.done;
+  assert.ok(mcq.panel.feedback().every((item) => !(item as Shown).explained), "a miss put right needs no explanation");
   assert.equal(cardOf(mcq.context, mcq.target)!.intervalDays, 3);
 
   const ordering = await reviewWith(t, ORDERING);
@@ -365,6 +455,9 @@ test("a nearly right answer that is never fixed is a miss, and still earns parti
   const ordering = await reviewWith(t, ORDERING);
   await ordering.reply({ type: "submit", order: [1, 0, 2, 3] });
   ordering.panel.fromWebview({ type: "next_question" });
+  assert.deepEqual(await missedList(ordering.panel), [{ question: "Order?", text: "x" }]);
+  assert.equal(cardOf(ordering.context, ordering.target)!.intervalDays, 1, "scheduled before the explanations are closed");
+  ordering.panel.dispose();
   await ordering.done;
   assert.equal(cardOf(ordering.context, ordering.target)!.intervalDays, 1);
 
@@ -374,6 +467,8 @@ test("a nearly right answer that is never fixed is a miss, and still earns parti
     globalThis.fetch = async () => new Response(JSON.stringify({ message: { content: JSON.stringify(judgeJson(verdicts)) } }), { headers: { "Content-Type": "application/json" } });
     const review = await reviewWith(t, FREE_TEXT_QUESTION);
     await review.reply({ type: "submit", answer: "It adds every item to a running total and returns that." });
+    review.panel.fromWebview({ type: "next_question" });
+    assert.equal((await missedList(review.panel))?.length, 1);
     review.panel.fromWebview({ type: "next_question" });
     await review.done;
     assert.equal(cardOf(review.context, review.target)!.intervalDays, 1);
@@ -448,6 +543,9 @@ test("a missed open question is a slip when the trace after it is right, and for
     } else {
       await miss(3);
     }
+    const explained = await missedList(panels[0]);
+    assert.deepEqual(explained?.map((item) => (item as { question: string }).question), traced ? ["Question 1?"] : ["Question 1?", "Question 2?"]);
+    panels[0].fromWebview({ type: "next_question" });
     await review;
     assert.match(prompts[0], WHY);
     assert.match(prompts[1], TRACE);

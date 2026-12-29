@@ -1059,6 +1059,7 @@ function getWebviewHtml(
     </div>
     <h2 id="exp-heading" class="exp-heading"></h2>
     <div class="exp-text-box" id="exp-text-box"></div>
+    <div class="result-explanations hidden" id="exp-explanations"></div>
     <p class="exp-answer-label hidden" id="exp-answer-label">Correct answer</p>
     <div class="exp-answer-block hidden" id="exp-answer-block"></div>
     <button type="button" class="exp-next-btn" id="exp-next-btn">Next Question</button>
@@ -1303,8 +1304,12 @@ function getWebviewHtml(
 
     /* Explanation screen */
     if (payload.explained) {
-      expHeadingEl.textContent = questionTextEl.textContent || "";
       var rawMsg = payload.message || "";
+      /* A finished review lists every missed question, so the message is the heading. */
+      var isList = Array.isArray(payload.explanations) && payload.explanations.length > 0;
+      expHeadingEl.textContent = isList ? rawMsg : questionTextEl.textContent || "";
+      expTextBoxEl.classList.toggle("hidden", isList);
+      fillExplanations("exp-explanations", payload.explanations);
       expTextBoxEl.textContent = rawMsg.startsWith("Explanation: ")
         ? rawMsg.slice("Explanation: ".length)
         : rawMsg;

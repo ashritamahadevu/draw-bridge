@@ -117,6 +117,14 @@ async function waitForResultClick(view: QuizView): Promise<QuizAction> {
   }
 }
 
+type Explanation = { question: string; text: string };
+
+/** Empty for a debug question: its reference is the original code, which is put back in the editor. */
+function explanationsOf(question: GeneratedQuestion): Explanation[] {
+  const text = question.referenceAnswer.trim();
+  return text && question.kind !== "debug" ? [{ question: question.question, text }] : [];
+}
+
 export type GateMeta = {
   source?: AttemptSource;
   filePath?: string;
@@ -332,16 +340,12 @@ async function runComprehensionGateBody(
    * Explanations of the questions that were missed. They are shown once the check is decided,
    * because an earlier look would give away the easier question that follows on the same code.
    */
-  const missedExplanations: { question: string; text: string }[] = [];
+  const missedExplanations: Explanation[] = [];
   const noteMissedQuestion = (): void => {
-    const text = question.referenceAnswer.trim();
-    // A debug question's reference is the original code, which is put back in the editor.
-    if (text && question.kind !== "debug") {
-      missedExplanations.push({ question: question.question, text });
-    }
+    missedExplanations.push(...explanationsOf(question));
   };
   /** For the screen after the last try. Empty when a tracing question is still to come. */
-  const finalMissExplanations = (): { question: string; text: string }[] => {
+  const finalMissExplanations = (): Explanation[] => {
     if (canStepDown()) {
       return [];
     }
@@ -1053,7 +1057,17 @@ export type SessionInput = {
 type SessionState = {
   results: ReviewResult[];
   shown?: vscode.Disposable;
+  scheduled?: boolean;
 };
+
+async function scheduleOnce(context: vscode.ExtensionContext, input: SessionInput, session: SessionState): Promise<void> {
+  const overall = reviewOutcome(session.results);
+  if (!input.review || !overall || session.scheduled) {
+    return;
+  }
+  session.scheduled = true;
+  await scheduleReview(context, input.review.target, overall.outcome, overall.score);
+}
 
 export async function runSession(context: vscode.ExtensionContext, input: SessionInput): Promise<boolean> {
   const session: SessionState = { results: [] };
@@ -1061,10 +1075,7 @@ export async function runSession(context: vscode.ExtensionContext, input: Sessio
     return await runSessionQuestions(context, input, session);
   } finally {
     session.shown?.dispose();
-    const overall = reviewOutcome(session.results);
-    if (input.review && overall) {
-      await scheduleReview(context, input.review.target, overall.outcome, overall.score);
-    }
+    await scheduleOnce(context, input, session);
   }
 }
 
@@ -1092,6 +1103,7 @@ async function runSessionQuestions(
   const asked: GeneratedQuestion[] = [];
   const questionTotal = () => (review ? totalQuestions(review.planned, results) : input.questions.length);
   let upcoming: Promise<GeneratedQuestion | null> | undefined;
+  let left = false;
   // Starts writing the next question as soon as it is known to be needed, so it is ready in time.
   const prepareNext = (needed: boolean): void => {
     if (review && needed && !upcoming) {
@@ -1110,7 +1122,8 @@ async function runSessionQuestions(
     const next = await upcoming;
     upcoming = undefined;
     // Closed or bypassed while it was being written: the student never saw this question.
-    return view.pollInterrupt() ? undefined : next ?? undefined;
+    left = view.pollInterrupt() !== undefined;
+    return left ? undefined : next ?? undefined;
   };
   // Open the file first, so the quiz lands beside it.
   if (codeOpens(firstQuestion) === "start") {
@@ -1123,6 +1136,21 @@ async function runSessionQuestions(
   const groupId = input.groupId ?? newDashboardCheckId();
   let failed = false;
   let questionIndex = 0;
+  /**
+   * Ends the session on the explanations of every missed question, and of `requested`.
+   * Shown only then, because an earlier look would give away later questions about the same code.
+   */
+  const showExplanations = async (message: string, requested?: GeneratedQuestion): Promise<void> => {
+    const explanations = asked.flatMap((question, index) =>
+      question === requested || (results[index].missed && !results[index].solved) ? explanationsOf(question) : []);
+    if (explanations.length === 0) {
+      return;
+    }
+    // Leaving this screen open must not hold up the schedule.
+    await scheduleOnce(context, input, session);
+    view.showFeedback({ message, explained: true, allowNextQuestion: false, explanations });
+    await waitForResultClick(view);
+  };
   /** Asks one question to the end. `end` is set when that also ends the session. */
   const askQuestion = async (question: GeneratedQuestion): Promise<{ end?: boolean }> => {
     questionIndex += 1;
@@ -1166,8 +1194,14 @@ async function runSessionQuestions(
         question: question.question,
         feedback,
         askedForExplanation: outcome === "explained",
+        explanation: outcome === "explained" ? explanationsOf(question)[0]?.text ?? "" : "",
         judgeConfigId: record.judgeConfigId,
       });
+    };
+    const explain = async (): Promise<void> => {
+      await saveUnscored("explained");
+      await reveal(view.column());
+      await showExplanations("Explanation", question);
     };
     view.showQuestion(question, { index: questionIndex, total: questionTotal() });
     prepareNext(questionIndex < questionTotal());
@@ -1178,7 +1212,7 @@ async function runSessionQuestions(
       return { end: false };
     }
     if (action.type === "bypass" || action.type === "explain") {
-      await saveUnscored(action.type === "bypass" ? "bypass" : "explained");
+      await (action.type === "bypass" ? saveUnscored("bypass") : explain());
       view.close();
       return { end: true };
     }
@@ -1332,7 +1366,7 @@ async function runSessionQuestions(
         break;
       }
       if (follow.type === "bypass" || follow.type === "explain") {
-        await saveUnscored(follow.type === "bypass" ? "bypass" : "explained");
+        await (follow.type === "bypass" ? saveUnscored("bypass") : explain());
         view.close();
         return { end: true };
       }
@@ -1455,6 +1489,9 @@ async function runSessionQuestions(
     if (end !== undefined) {
       return end;
     }
+  }
+  if (!left) {
+    await showExplanations("Here is what you missed");
   }
   view.close();
   return !failed;

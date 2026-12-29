@@ -6170,6 +6170,7 @@ function getWebviewHtml(webview, _snippet, _language, nonce, uris, choosePreset 
     </div>
     <h2 id="exp-heading" class="exp-heading"></h2>
     <div class="exp-text-box" id="exp-text-box"></div>
+    <div class="result-explanations hidden" id="exp-explanations"></div>
     <p class="exp-answer-label hidden" id="exp-answer-label">Correct answer</p>
     <div class="exp-answer-block hidden" id="exp-answer-block"></div>
     <button type="button" class="exp-next-btn" id="exp-next-btn">Next Question</button>
@@ -6414,8 +6415,12 @@ function getWebviewHtml(webview, _snippet, _language, nonce, uris, choosePreset 
 
     /* Explanation screen */
     if (payload.explained) {
-      expHeadingEl.textContent = questionTextEl.textContent || "";
       var rawMsg = payload.message || "";
+      /* A finished review lists every missed question, so the message is the heading. */
+      var isList = Array.isArray(payload.explanations) && payload.explanations.length > 0;
+      expHeadingEl.textContent = isList ? rawMsg : questionTextEl.textContent || "";
+      expTextBoxEl.classList.toggle("hidden", isList);
+      fillExplanations("exp-explanations", payload.explanations);
       expTextBoxEl.textContent = rawMsg.startsWith("Explanation: ")
         ? rawMsg.slice("Explanation: ".length)
         : rawMsg;
@@ -9113,6 +9118,10 @@ async function waitForResultClick(view) {
     }
   }
 }
+function explanationsOf(question) {
+  const text2 = question.referenceAnswer.trim();
+  return text2 && question.kind !== "debug" ? [{ question: question.question, text: text2 }] : [];
+}
 function beginQuestion(request) {
   const { context, snippet, language, kind, allowedKinds, goal, concept, questionContext: questionContext2 } = request;
   const provider = getProvider();
@@ -9245,10 +9254,7 @@ async function runComprehensionGateBody(snippet, context, language, meta) {
   };
   const missedExplanations = [];
   const noteMissedQuestion = () => {
-    const text2 = question.referenceAnswer.trim();
-    if (text2 && question.kind !== "debug") {
-      missedExplanations.push({ question: question.question, text: text2 });
-    }
+    missedExplanations.push(...explanationsOf(question));
   };
   const finalMissExplanations = () => {
     if (canStepDown()) {
@@ -9865,16 +9871,21 @@ var CODE_OPENS = {
 function codeOpens(question) {
   return CODE_OPENS[question.goal ?? "trace"];
 }
+async function scheduleOnce(context, input, session) {
+  const overall = reviewOutcome(session.results);
+  if (!input.review || !overall || session.scheduled) {
+    return;
+  }
+  session.scheduled = true;
+  await scheduleReview(context, input.review.target, overall.outcome, overall.score);
+}
 async function runSession(context, input) {
   const session = { results: [] };
   try {
     return await runSessionQuestions(context, input, session);
   } finally {
     session.shown?.dispose();
-    const overall = reviewOutcome(session.results);
-    if (input.review && overall) {
-      await scheduleReview(context, input.review.target, overall.outcome, overall.score);
-    }
+    await scheduleOnce(context, input, session);
   }
 }
 async function runSessionQuestions(context, input, session) {
@@ -9896,6 +9907,7 @@ async function runSessionQuestions(context, input, session) {
   const asked = [];
   const questionTotal = () => review ? totalQuestions(review.planned, results) : input.questions.length;
   let upcoming;
+  let left = false;
   const prepareNext = (needed) => {
     if (review && needed && !upcoming) {
       upcoming = review.next([...asked]).catch(() => null);
@@ -9912,7 +9924,8 @@ async function runSessionQuestions(context, input, session) {
     view.showWriting();
     const next = await upcoming;
     upcoming = void 0;
-    return view.pollInterrupt() ? void 0 : next ?? void 0;
+    left = view.pollInterrupt() !== void 0;
+    return left ? void 0 : next ?? void 0;
   };
   if (codeOpens(firstQuestion) === "start") {
     await reveal();
@@ -9924,6 +9937,15 @@ async function runSessionQuestions(context, input, session) {
   const groupId = input.groupId ?? newDashboardCheckId();
   let failed = false;
   let questionIndex = 0;
+  const showExplanations = async (message, requested) => {
+    const explanations = asked.flatMap((question, index) => question === requested || results[index].missed && !results[index].solved ? explanationsOf(question) : []);
+    if (explanations.length === 0) {
+      return;
+    }
+    await scheduleOnce(context, input, session);
+    view.showFeedback({ message, explained: true, allowNextQuestion: false, explanations });
+    await waitForResultClick(view);
+  };
   const askQuestion = async (question) => {
     questionIndex += 1;
     asked.push(question);
@@ -9974,8 +9996,14 @@ async function runSessionQuestions(context, input, session) {
         question: question.question,
         feedback,
         askedForExplanation: outcome === "explained",
+        explanation: outcome === "explained" ? explanationsOf(question)[0]?.text ?? "" : "",
         judgeConfigId: record2.judgeConfigId
       });
+    };
+    const explain = async () => {
+      await saveUnscored("explained");
+      await reveal(view.column());
+      await showExplanations("Explanation", question);
     };
     view.showQuestion(question, { index: questionIndex, total: questionTotal() });
     prepareNext(questionIndex < questionTotal());
@@ -9986,7 +10014,7 @@ async function runSessionQuestions(context, input, session) {
       return { end: false };
     }
     if (action.type === "bypass" || action.type === "explain") {
-      await saveUnscored(action.type === "bypass" ? "bypass" : "explained");
+      await (action.type === "bypass" ? saveUnscored("bypass") : explain());
       view.close();
       return { end: true };
     }
@@ -10129,7 +10157,7 @@ async function runSessionQuestions(context, input, session) {
         break;
       }
       if (follow.type === "bypass" || follow.type === "explain") {
-        await saveUnscored(follow.type === "bypass" ? "bypass" : "explained");
+        await (follow.type === "bypass" ? saveUnscored("bypass") : explain());
         view.close();
         return { end: true };
       }
@@ -10236,6 +10264,9 @@ async function runSessionQuestions(context, input, session) {
     if (end !== void 0) {
       return end;
     }
+  }
+  if (!left) {
+    await showExplanations("Here is what you missed");
   }
   view.close();
   return !failed;
