@@ -12,6 +12,7 @@ import { describeSavedFiles, dueCards, getCards, getFileKnowledge, getGoalProgre
 import { deservesCard, labelOf, locate, targetFor } from "../src/memory/reviewTarget";
 import { durableState } from "../src/memory/durableState";
 import { CODE_OPENS, runSession } from "../src/quiz";
+import { dueWords, questionList, sentencesOf } from "../src/quizText";
 import { analyzeFile } from "../src/sizing/analyze";
 import type { GeneratedQuestion, RecallCard, ReviewTarget } from "../src/types";
 import { offerLoginRecall, resumePendingReview, startRecall } from "../src/walkthrough";
@@ -389,7 +390,7 @@ test("a follow-up that cannot be written still ends on the explanation, and a by
     if (bypass) panel.fromWebview({ type: "bypass" });
     finish(null);
     if (!bypass) {
-      assert.deepEqual(await missedList(panel), [{ question: "Order?", text: "x" }]);
+      assert.deepEqual(await missedList(panel), [{ question: "Order?", text: "x", number: 1, correct: ["a", "b", "c", "d"] }]);
       panel.fromWebview({ type: "next_question" });
     }
     await done;
@@ -398,55 +399,89 @@ test("a follow-up that cannot be written still ends on the explanation, and a by
   }
 });
 
-test("asking for the explanation shows it with earlier misses, then ends the review", async (t) => {
+test("asking for the explanation shows it, then the review goes on to the other questions", async (t) => {
   const { root, context } = await setUp(t);
-  fakeModel(t);
   const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
-  const asked = (list: object[] | undefined) => list?.map((item) => (item as { question: string }).question);
-  const lastEvent = () => (context.store.get("comprehensionGuard.attempts") as { outcome: string }[]).at(-1)!.outcome;
+  type Screen = { message?: string; detail?: string; passed?: boolean; explained?: boolean; allowNextQuestion?: boolean; explanations: { question: string }[] };
+  const start = async (planned: number) => {
+    panels.length = 0;
+    await dueCard(context, target);
+    let written = 1;
+    const make = (number: number) => ({ ...MCQ_QUESTION, question: "Question " + number + "?" }) as GeneratedQuestion;
+    const done = runSession(context as never, {
+      snippet: "def read(self): ...", language: "python", recall: true, topic: "Camera.read", questions: [make(1)],
+      review: { target, planned, next: async () => make(++written), reveal: async () => ({ dispose() {} }) },
+    });
+    const panel = await shown(1);
+    const reply = async (message: object): Promise<Screen> => {
+      const before = panel.feedback().length;
+      panel.fromWebview(message);
+      await until(() => panel.feedback().length > before, "feedback");
+      return panel.feedback().at(-1) as Screen;
+    };
+    const next = async (count: number) => {
+      panel.fromWebview({ type: "next_question" });
+      const texts = () => new Set(panel.questions().map((item) => (item as { questionText?: string }).questionText));
+      await until(() => texts().has("Question " + count + "?"), "question " + count);
+    };
+    return { panel, done, reply, next };
+  };
+  const asked = (screen: Screen) => screen.explanations.map((item) => item.question);
+  const wrong = { type: "submit", selectedIndex: 0 };
+  const right = { type: "submit", selectedIndex: 1 };
 
-  // Before any answer: nothing is graded, so the card stays due. The code opens beside the explanation.
-  await tracedBefore(context, target);
-  await dueCard(context, target);
-  const before = cardOf(context, target);
-  const first = startRecall(context as never, target.cardId);
-  const panel = await shown(1);
-  assert.deepEqual(editorLog, ["panel"]);
-  panel.fromWebview({ type: "explain" });
-  assert.deepEqual(asked(await missedList(panel)), ["Question 1?"]);
-  assert.equal(panel.disposed, false);
-  assert.ok(editorLog.includes("show camera.py"));
-  panel.fromWebview({ type: "next_question" });
-  await first;
-  assert.equal(panel.disposed, true);
-  assert.equal(panel.questions().length, 1);
-  assert.equal(lastEvent(), "explained");
-  assert.deepEqual(cardOf(context, target), before);
-
-  // On the retry of a missed question: listed once, and the miss still counts.
-  panels.length = 0;
-  const second = startRecall(context as never, target.cardId);
-  const retry = await shown(1);
-  retry.fromWebview({ type: "submit", selectedIndex: 0 });
-  await until(() => retry.feedback().length > 0, "the miss");
-  retry.fromWebview({ type: "explain" });
-  assert.equal((await missedList(retry))?.length, 1);
-  retry.fromWebview({ type: "next_question" });
-  await second;
+  // Missed, then explained: the rest are still asked, and the end does not repeat what was read.
+  const missed = await start(2);
+  await missed.reply(wrong);
+  const shownNow = await missed.reply({ type: "explain" });
+  assert.deepEqual([shownNow.message, shownNow.allowNextQuestion, asked(shownNow)], ["Here is the explanation", true, ["Question 1?"]]);
+  await missed.next(2);
+  assert.equal((await missed.reply(right)).passed, true);
+  await missed.next(3);
+  assert.equal((await missed.reply(right)).passed, true);
+  const end = await missed.reply({ type: "next_question" });
+  assert.deepEqual([end.message, end.detail, end.allowNextQuestion, asked(end)],
+    ["Review done: 2 of 3 right", "You missed question 1. Camera.read is due again tomorrow.", false, []]);
+  missed.panel.fromWebview({ type: "next_question" });
+  await missed.done;
+  assert.equal(missed.panel.disposed, true);
   assert.equal(cardOf(context, target)!.repetitions, 0);
 
-  // On a later question: the earlier miss is explained too.
-  panels.length = 0;
-  const third = startRecall(context as never, target.cardId);
-  const later = await shown(1);
-  later.fromWebview({ type: "submit", selectedIndex: 0 });
-  await until(() => later.feedback().length > 0, "the miss");
-  later.fromWebview({ type: "next_question" });
-  await shown(3);
-  later.fromWebview({ type: "explain" });
-  assert.equal((await missedList(later))?.length, 2);
-  later.fromWebview({ type: "next_question" });
-  await third;
+  // Explained without an answer: later right answers do not make the function remembered.
+  const unanswered = await start(2);
+  await unanswered.reply({ type: "explain" });
+  await unanswered.next(2);
+  await unanswered.reply(right);
+  assert.equal((await unanswered.reply({ type: "next_question" })).message, "Review done: 1 of 2 right");
+  unanswered.panel.fromWebview({ type: "next_question" });
+  await unanswered.done;
+  assert.equal(cardOf(context, target)!.repetitions, 0);
+
+  // The last question goes straight to the end, which explains it along with earlier misses.
+  const last = await start(1);
+  await last.reply(wrong);
+  await last.next(2);
+  assert.deepEqual(asked(await last.reply({ type: "explain" })), ["Question 1?", "Question 2?"]);
+  last.panel.fromWebview({ type: "next_question" });
+  await last.done;
+
+  // Only explained: nothing was graded, so the card stays due.
+  const only = await start(1);
+  const before = cardOf(context, target);
+  const only1 = await only.reply({ type: "explain" });
+  assert.deepEqual([only1.detail, only1.allowNextQuestion, asked(only1)], ["You missed question 1.", false, ["Question 1?"]]);
+  only.panel.fromWebview({ type: "next_question" });
+  await only.done;
+  assert.deepEqual(cardOf(context, target), before);
+
+  // Closing on an explanation ends the review there, and the miss still counts.
+  const closed = await start(2);
+  await closed.reply(wrong);
+  await closed.reply({ type: "explain" });
+  closed.panel.dispose();
+  await closed.done;
+  assert.equal(cardOf(context, target)!.repetitions, 0);
+  assert.equal(cardOf(context, target)!.intervalDays, 1);
 });
 
 /** Runs a one-question review on a card with a six-day gap. */
@@ -491,7 +526,7 @@ test("a nearly right answer that is never fixed is a miss, and still earns parti
   const ordering = await reviewWith(t, ORDERING);
   await ordering.reply({ type: "submit", order: [1, 0, 2, 3] });
   ordering.panel.fromWebview({ type: "next_question" });
-  assert.deepEqual(await missedList(ordering.panel), [{ question: "Order?", text: "x" }]);
+  assert.deepEqual(await missedList(ordering.panel), [{ question: "Order?", text: "x", number: 1, correct: ["a", "b", "c", "d"] }]);
   assert.equal(cardOf(ordering.context, ordering.target)!.intervalDays, 1, "scheduled before the explanations are closed");
   ordering.panel.dispose();
   await ordering.done;
@@ -511,6 +546,46 @@ test("a nearly right answer that is never fixed is a miss, and still earns parti
     return getMastery(review.context as never).find((row) => row.concept === "control-flow")!.mastery;
   };
   assert.ok(await masteryAfter(["fail", "pass"]) > await masteryAfter(["fail", "fail"]));
+});
+
+test("a review that ends on a right answer still says which question was missed, and shows both answers", async (t) => {
+  const { root, context } = await setUp(t);
+  const target = (await targetsIn(root, "src/camera.py")).get("Camera.read")!;
+  await dueCard(context, target);
+  const missed = { ...MCQ_QUESTION, referenceAnswer: "`total(items)` adds them. It returns `6`, e.g. one plus two plus three." };
+  const done = runSession(context as never, {
+    snippet: "def read(self): ...", language: "python", recall: true, topic: "Camera.read", questions: [missed as GeneratedQuestion],
+    review: { target, planned: 1, next: async () => ORDERING as GeneratedQuestion, reveal: async () => ({ dispose() {} }) },
+  });
+  const panel = await shown(1);
+  for (const selectedIndex of [0, 2]) {
+    const before = panel.feedback().length;
+    panel.fromWebview({ type: "submit", selectedIndex });
+    await until(() => panel.feedback().length > before, "the miss");
+  }
+  panel.fromWebview({ type: "next_question" });
+  await until(() => panel.questions().some((item) => (item as { questionText?: string }).questionText === "Order?"), "the second question");
+  panel.fromWebview({ type: "submit", order: [0, 1, 2, 3] });
+  await until(() => (panel.feedback().at(-1) as { passed?: boolean }).passed === true, "the right answer");
+  panel.fromWebview({ type: "next_question" });
+  assert.deepEqual(await missedList(panel), [{
+    question: missed.question, number: 1, yours: "123", correct: ["6"],
+    text: "`total(items)` adds them.\nIt returns `6`, e.g. one plus two plus three.",
+  }]);
+  const last = panel.feedback().at(-1) as { message?: string; detail?: string };
+  assert.equal(last.message, "Review done: 1 of 2 right");
+  assert.equal(last.detail, "You missed question 1. Camera.read is due again tomorrow.");
+  panel.fromWebview({ type: "next_question" });
+  await done;
+});
+
+test("result text splits on real sentence ends, and names questions and days in words", () => {
+  assert.deepEqual(sentencesOf("Use `a. B` here. Then stop! `x` is 0.5 wide, i.e. Half. Done"), ["Use `a. B` here.", "Then stop!", "`x` is 0.5 wide, i.e. Half.", "Done"]);
+  assert.deepEqual(sentencesOf("One line"), ["One line"]);
+  assert.deepEqual(sentencesOf("One.\n\nTwo"), ["One.", "Two"]);
+  assert.deepEqual([[2], [1, 3], [1, 2, 4]].map(questionList), ["question 2", "questions 1 and 3", "questions 1, 2 and 4"]);
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+  assert.deepEqual([at(30, 23), at(31, 1), at(36, 9)].map((due) => dueWords(due, at(30, 16))), ["today", "tomorrow", "in 6 days"]);
 });
 
 test("closing or bypassing before an answer leaves the schedule alone and clears the highlight", async (t) => {

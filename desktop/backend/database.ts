@@ -17,6 +17,7 @@ import {
 } from "../../src/dashboard/protocol";
 import type { HomeSummary, ProjectSummary, WeakPoint } from "../../src/dashboard/views";
 import { fileUnderstanding } from "../../src/memory/understanding";
+import { CANONICAL_CONCEPTS } from "../../src/sizing/concepts";
 import { settleRank, weekKey, rankStats, type RankSnapshot, type RankStage } from "../../src/dashboard/rank";
 import type { ConceptMastery, FileKnowledge } from "../../src/types";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -422,17 +423,21 @@ export class DashboardDatabase {
 
   rank(now = Date.now()) {
     const reviews = this.history(10000, 0);
-    const mastery = (this.mastery() as { mastery?: number }[]).map((row) => Number(row.mastery)).filter((value) => Number.isFinite(value));
+    // Answers with no recognized concept are stored as "unspecified", which is not something to master.
+    const mastery = (this.mastery() as { concept?: string; mastery?: number }[])
+      .filter((row) => (CANONICAL_CONCEPTS as readonly string[]).includes(row.concept ?? ""))
+      .map((row) => Number(row.mastery)).filter((value) => Number.isFinite(value));
     const recall = this.recall().map((row) => ({
       lastReview: Number(row.lastReview) || 0,
       stability: Number(row.stability) || 0.1,
+      repetitions: Number(row.repetitions) || 0,
       topic: row.topic,
     }));
     const stats = rankStats({
       mastery,
       recall,
       reviews: reviews.map((review) => ({
-        groupId: review.groupId, occurredAt: review.occurredAt, outcome: review.outcome, source: review.source,
+        groupId: review.groupId, occurredAt: review.occurredAt, outcome: review.outcome, source: review.source, answer: review.answer,
       })),
       now,
     });

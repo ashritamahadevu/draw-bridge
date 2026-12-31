@@ -74,14 +74,15 @@ export function demoEvents(name: DemoScenario, now = Date.now()): DashboardEvent
       occurredAt: now, concept, mastery: value, elo: 1000 + Math.round(value * 400), attempts: 4, lastSeen: now,
     });
   }
-  const reviewed = name === "decay" ? now - 6 * day : name === "struggling" ? now - 12 * day : now - day;
-  const dueAt = name === "decay" || name === "struggling" ? now - day : now + 6 * day;
+  const lapsed = name === "decay" || name === "struggling";
+  const reviewed = name === "decay" ? now - 7 * day : name === "struggling" ? now - 12 * day : now - day;
+  const intervalDays = lapsed ? 1 : 8;
   for (const [file, concept, topic] of files.slice(0, name === "fresh" ? 0 : name === "strong" ? 1 : 4)) {
     events.push({
       schemaVersion: 1, type: "recall.updated", eventId: id + "-c-" + topic, installationId: id, occurredAt: reviewed,
       concept, topic: topic.replace("()", ""), cardId: createHash("sha256").update(id + file + topic).digest("hex").slice(0, 32),
-      filePath: file, project, ease: 2.4, intervalDays: name === "decay" ? 1 : 8, repetitions: 3,
-      dueAt, stability: name === "decay" || name === "struggling" ? 8 : 24, difficulty: 4, lastReview: reviewed,
+      filePath: file, project, ease: 2.4, intervalDays, repetitions: lapsed ? 1 : 3,
+      dueAt: reviewed + intervalDays * day, stability: intervalDays, difficulty: 4, lastReview: reviewed,
     });
   }
   for (const [file, concept, topic] of files) {

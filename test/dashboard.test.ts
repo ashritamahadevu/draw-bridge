@@ -558,6 +558,20 @@ for (const action of ["cancel", "bypass", "explain"] as const) {
   });
 }
 
+test("a wrong answer followed by its explanation is saved with the answer, and keeps Grit and Streak", async t => {
+  const f = await captureFixture(t, MCQ_QUESTION as GeneratedQuestion);
+  const session = runSession(f.context as never, { snippet: original, filePath: "/project/app.ts", questions: [MCQ_QUESTION as GeneratedQuestion] });
+  await waitUntil(() => panels.length === 1); panels[0].fromWebview({ type: "ready" });
+  await waitUntil(() => panels[0].questions().length === 1); panels[0].fromWebview({ type: "submit", selectedIndex: 0 });
+  await waitUntil(() => panels[0].feedback().length === 1); panels[0].fromWebview({ type: "explain" });
+  await waitUntil(() => panels[0].feedback().length === 2); panels[0].fromWebview({ type: "next_question" });
+  await session; await f.sync();
+  const [received] = f.backend.database.history();
+  assert.deepEqual([received.outcome, received.answer, received.score], ["explained", "5", null]);
+  const { stats } = f.backend.database.rank();
+  assert.deepEqual([stats.grit, stats.streak], [100, 10]);
+});
+
 test("dashboard runtime guard explains unsupported Node versions", () => {
   const { assertDashboardRuntime } = require("../scripts/check-dashboard-runtime.cjs");
   for (const version of ["20.19.0", "22.12.0"]) assert.throws(() => assertDashboardRuntime(version), /requires Node.js 22.13 or newer/);

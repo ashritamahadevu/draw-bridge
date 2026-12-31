@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { GOAL_LABELS } from "./goalLabels";
 import type { GeneratedQuestion } from "./types";
+import { sentencesOf } from "./quizText";
 
 export type SubmitPayload = { answer?: string; selectedIndex?: number; order?: number[] };
 
@@ -24,6 +25,8 @@ export type QuizView = {
     correctOption?: string;
     allowDispute?: boolean;
     explained?: boolean;
+    /** One line under the heading of the screen that ends a review. */
+    detail?: string;
     /** true = correct answer, false = wrong answer. Drives goblin state image. */
     passed?: boolean;
     /** Whether to show the "Next Question" button. Defaults to true. */
@@ -31,7 +34,7 @@ export type QuizView = {
     /** Whether the incorrect screen can return to the same question. Defaults to true. */
     allowRetry?: boolean;
     /** Missed questions and what the answer was. Only sent once the check is decided. */
-    explanations?: { question: string; text: string }[];
+    explanations?: Explanation[];
   }): void;
   waitForSubmit(): Promise<QuizAction>;
   /** Bypass or close that arrived while grading was in flight. Leaves submits queued. */
@@ -40,6 +43,18 @@ export type QuizView = {
   beginGrade(): void;
   endGrade(): void;
   close(): void;
+};
+
+/** A question the student missed, or asked to have explained. */
+export type Explanation = {
+  question: string;
+  text: string;
+  /** 1-based, when the check had several questions. */
+  number?: number;
+  /** The last answer given. */
+  yours?: string;
+  /** The right option, or the steps in the right order. */
+  correct?: string[];
 };
 
 function escapeHtml(text: string): string {
@@ -557,19 +572,25 @@ function getWebviewHtml(
     .result-explanations {
       width: 100%;
       margin-top: 16px;
-      padding: 12px 16px;
-      border: 1px solid rgba(116,171,123,0.35);
-      border-radius: 12px;
       color: #d6e6d8;
-      font-size: 12px;
-      line-height: 1.5;
+      font-size: 13px;
+      line-height: 1.55;
       text-align: left;
       overflow-wrap: anywhere;
     }
+    .explained { padding: 16px; border: 1px solid rgba(116,171,123,0.35); border-radius: 14px; }
+    .explained + .explained { margin-top: 14px; }
+    .explained-label { margin: 16px 0 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: #8fb59a; }
+    .explained-label:first-child { margin-top: 0; }
+    .explained-answer { margin: 0; padding: 8px 12px; border-left: 3px solid #74ab7b; border-radius: 0 8px 8px 0; background: rgba(116,171,123,0.12); }
+    .explained-answer.is-yours { border-left-color: #c47a6c; background: rgba(196,122,108,0.12); }
+    .explained-answer li + li, .explained-points li + li { margin-top: 6px; }
+    ol.explained-answer { padding-left: 32px; }
+    .explained-points { margin: 0; padding-left: 18px; }
+    .explained code { padding: 1px 5px; border-radius: 4px; background: rgba(255,255,255,0.09); color: #f4f7f4; font-family: var(--vscode-editor-font-family, monospace); font-size: 0.94em; }
     .result-explanations.hidden { display: none; }
-    .result-explanations p { margin: 0; white-space: pre-wrap; }
-    .result-explanations .explained-question { font-weight: 600; margin-bottom: 4px; }
-    .result-explanations .explained-text + .explained-question { margin-top: 12px; }
+    .explained-question { margin: 0; white-space: pre-wrap; font-weight: 600; }
+    .explained-text { margin: 0; }
 
     /* Next question button on incorrect result */
     .result-next-q-btn {
@@ -638,6 +659,8 @@ function getWebviewHtml(
       color: #74ab7b; line-height: 1.5; text-align: center;
       animation: q3-copy-enter 380ms 180ms ease-out both;
     }
+    .exp-heading:has(+ .exp-detail:not(.hidden)) { margin-bottom: 4px; font-size: 1.25em; }
+    .exp-detail { margin: 0; color: #a2b1a5; line-height: 1.5; text-align: center; }
     .exp-text-box {
       border: 1px solid rgba(116,171,123,0.24);
       border-radius: 24px;
@@ -1065,6 +1088,7 @@ function getWebviewHtml(
       <img src="${uris.goblinIdle}" class="explanation-goblin-img" alt="" aria-hidden="true">
     </div>
     <h2 id="exp-heading" class="exp-heading"></h2>
+    <p id="exp-detail" class="exp-detail hidden"></p>
     <div class="exp-text-box" id="exp-text-box"></div>
     <div class="result-explanations hidden" id="exp-explanations"></div>
     <p class="exp-answer-label hidden" id="exp-answer-label">Correct answer</p>
@@ -1111,6 +1135,7 @@ function getWebviewHtml(
   var bubbleCorrectOpt  = document.getElementById("bubble-correct-option");
 
   var expHeadingEl      = document.getElementById("exp-heading");
+  var expDetailEl       = document.getElementById("exp-detail");
   var expTextBoxEl      = document.getElementById("exp-text-box");
   var expAnswerLblEl    = document.getElementById("exp-answer-label");
   var expAnswerBlkEl    = document.getElementById("exp-answer-block");
@@ -1295,17 +1320,56 @@ function getWebviewHtml(
    *  passed === false   → incorrect result screen
    *  else               → inline validation on question screen
    * ──────────────────────────────────────────────────────────────────── */
+  /* Text between backticks is shown as code. An odd one out is left as it is. */
+  function fillCode(el, text) {
+    var tick = String.fromCharCode(96);
+    var parts = String(text).split(tick);
+    if (parts.length % 2 === 0) { el.textContent = text; return; }
+    parts.forEach(function (part, index) {
+      if (!part) return;
+      var node = index % 2 ? document.createElement("code") : document.createTextNode(part);
+      if (index % 2) node.textContent = part;
+      el.appendChild(node);
+    });
+  }
+
   function fillExplanations(id, explanations) {
     var box = document.getElementById(id);
     var items = Array.isArray(explanations) ? explanations : [];
     box.textContent = "";
     items.forEach(function (item) {
-      var asked = document.createElement("p");
-      asked.className = "explained-question"; asked.textContent = item.question || "";
-      var text = document.createElement("p");
-      text.className = "explained-text"; text.textContent = item.text || "";
-      box.appendChild(asked);
-      box.appendChild(text);
+      var card = document.createElement("section");
+      card.className = "explained";
+      var add = function (tag, className, text) {
+        var el = document.createElement(tag);
+        el.className = className;
+        fillCode(el, text);
+        card.appendChild(el);
+        return el;
+      };
+      var addList = function (tag, className, lines) {
+        var list = add(tag, className, "");
+        lines.forEach(function (line) {
+          var li = document.createElement("li");
+          fillCode(li, line);
+          list.appendChild(li);
+        });
+      };
+      if (item.number) add("p", "explained-label", "Question " + item.number);
+      add("p", "explained-question", item.question || "");
+      if (item.yours) {
+        add("p", "explained-label", "Your answer");
+        add("p", "explained-answer is-yours", item.yours);
+      }
+      var correct = Array.isArray(item.correct) ? item.correct : [];
+      if (correct.length > 0) add("p", "explained-label", correct.length > 1 ? "Correct order" : "Correct answer");
+      if (correct.length === 1) add("p", "explained-answer", correct[0]);
+      if (correct.length > 1) addList("ol", "explained-answer", correct);
+      add("p", "explained-label", correct.length > 0 ? "Why" : "Explanation");
+      var points = (item.text || "").split(String.fromCharCode(10));
+      if (points.length > 1) addList("ul", "explained-points", points);
+      else add("p", "explained-text", points[0]);
+      box.appendChild(card);
     });
     box.classList.toggle("hidden", items.length === 0);
   }
@@ -1315,9 +1379,11 @@ function getWebviewHtml(
     /* Explanation screen */
     if (payload.explained) {
       var rawMsg = payload.message || "";
-      /* A finished review lists every missed question, so the message is the heading. */
-      var isList = Array.isArray(payload.explanations) && payload.explanations.length > 0;
+      /* A review puts its message in the heading, above any questions it explains. */
+      var isList = Boolean(payload.detail) || (Array.isArray(payload.explanations) && payload.explanations.length > 0);
       expHeadingEl.textContent = isList ? rawMsg : questionTextEl.textContent || "";
+      expDetailEl.textContent = payload.detail || "";
+      expDetailEl.classList.toggle("hidden", !payload.detail);
       expTextBoxEl.classList.toggle("hidden", isList);
       fillExplanations("exp-explanations", payload.explanations);
       expTextBoxEl.textContent = rawMsg.startsWith("Explanation: ")
@@ -1878,10 +1944,11 @@ export function createQuizPanel(
       correctOption?: string;
       allowDispute?: boolean;
       explained?: boolean;
+      detail?: string;
       passed?: boolean;
       allowNextQuestion?: boolean;
       allowRetry?: boolean;
-      explanations?: { question: string; text: string }[];
+      explanations?: Explanation[];
     }): void {
       if (disposed) return;
       post({
@@ -1894,7 +1961,9 @@ export function createQuizPanel(
         passed: opts.passed,
         allowNextQuestion: opts.allowNextQuestion !== false,
         allowRetry: opts.allowRetry !== false,
-        explanations: opts.explanations ?? [],
+        detail: opts.detail ?? "",
+        // One sentence a line, which the page shows as points.
+        explanations: (opts.explanations ?? []).map((item) => ({ ...item, text: sentencesOf(item.text).join("\n") })),
       });
     },
 

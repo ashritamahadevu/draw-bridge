@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { discountJudgeScore, graderErrors, masteryAfterCheck, nextElo, nextMastery, DEFAULT_BKT, MCQ_GUESS } from "../src/memory/bkt";
+import { discountJudgeScore, graderErrors, masteryAfterCheck, nextElo, nextMastery, DEFAULT_BKT, MAX_MASTERY, MCQ_GUESS } from "../src/memory/bkt";
+import { missedFloors, qualifiedStage, rankStats } from "../src/dashboard/rank";
 import { advanceCard, isDue, newCard, retrievability, reviewCard } from "../src/memory/scheduler";
 import { asksAnother, plannedQuestions, questionCredit, reviewOutcome, totalQuestions, type ReviewResult } from "../src/memory/reviewBudget";
 import { chunkSource, extractSymbols } from "../src/memory/symbols";
@@ -34,7 +35,7 @@ test("a graded pass never lowers mastery, and an uncertain grade moves it less",
   for (const goal of ["trace", "purpose", "tradeoff"] as const) {
     assert.ok(scoreFor(goal, true) >= 0.6, goal);
     for (const prior of [0.2, 0.5, 0.8, 0.9, 0.99]) {
-      assert.ok(after(prior, goal, true) >= prior, goal + " pass at " + prior);
+      assert.ok(after(prior, goal, true) >= Math.min(prior, MAX_MASTERY), goal + " pass at " + prior);
     }
     assert.ok(after(0.8, goal, false) < 0.8, goal);
   }
@@ -66,6 +67,137 @@ test("a pass lengthens the recall card and a fail makes it due sooner", () => {
   assert.equal(failed.intervalDays, 1);
   assert.ok(isDue(failed, failed.dueAt));
   assert.ok(retrievability(passed, now) > 0.9);
+});
+
+test("a function is 90% remembered on its due date, whatever its interval", () => {
+  let card = newCard("io", 0);
+  for (let now = 1_000, review = 0; review < 4; review += 1, now = card.dueAt) {
+    card = advanceCard(card, "remembered", 1, now);
+    assert.ok(Math.abs(retrievability(card, card.dueAt) - 0.9) < 1e-9, card.intervalDays + " days");
+  }
+});
+
+test("a run of right answers never pins a concept, so later misses still lower it", () => {
+  const answer = (mastery: number, right: boolean) =>
+    Math.round(masteryAfterCheck(mastery, right ? 1 : 0, { passed: right, multipleChoice: true }) * 1000) / 1000;
+  let mastery = DEFAULT_BKT.prior;
+  for (let i = 0; i < 30; i += 1) mastery = answer(mastery, true);
+  assert.equal(mastery, MAX_MASTERY);
+  // Concepts saved at 1 before the limit come unstuck too.
+  for (const start of [mastery, 1]) {
+    const once = answer(start, false);
+    assert.ok(once < MAX_MASTERY && once > 0.6, "one miss: " + once);
+    assert.ok(answer(answer(once, false), false) < 0.3);
+  }
+});
+
+const statsOf = (input: Partial<Parameters<typeof rankStats>[0]>) => rankStats({ mastery: [], recall: [], reviews: [], now: 0, ...input });
+
+test("IQ and Range cover 0 to 100 for students who get none to all of their questions right", () => {
+  const random = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+  /** Eight concepts, 40 questions each, half multiple choice and half written. */
+  const student = (skill: number, seed: number) => {
+    const next = random(seed);
+    return statsOf({ mastery: Array.from({ length: 8 }, () => {
+      let mastery = DEFAULT_BKT.prior;
+      for (let i = 0; i < 40; i += 1) {
+        const multipleChoice = next() < 0.5;
+        const passed = next() < skill;
+        mastery = masteryAfterCheck(mastery, multipleChoice ? Number(passed) : discountJudgeScore(passed), { passed, multipleChoice });
+      }
+      return mastery;
+    }) });
+  };
+  const iq = new Set<number>();
+  const range = new Set<number>();
+  const typical = [0, 0.25, 0.5, 0.75, 1].map((skill) => {
+    const runs = Array.from({ length: 200 }, (_, seed) => student(skill, seed + 1));
+    return runs.reduce((sum, run) => sum + run.iq, 0) / runs.length;
+  });
+  for (let skill = 0; skill <= 20; skill += 1) for (let seed = 1; seed <= 200; seed += 1) {
+    const stats = student(skill / 20, seed);
+    iq.add(Math.round(stats.iq)); range.add(stats.range);
+  }
+  assert.deepEqual(Array.from({ length: 101 }, (_, value) => value).filter((value) => !iq.has(value)), []);
+  assert.deepEqual([...range].sort((a, b) => a - b), [0, 12.5, 25, 37.5, 50, 62.5, 75, 87.5, 100]);
+  assert.ok(typical[0] < 5 && typical[4] === 100, typical.join());
+  assert.ok(typical[2] > 40 && typical[2] < 75, "half right: " + typical[2]);
+  typical.slice(1).forEach((value, index) => assert.ok(value > typical[index], typical.join()));
+
+  // Written answers alone reach both ends too.
+  const written = (passed: boolean) => {
+    let mastery = DEFAULT_BKT.prior;
+    for (let i = 0; i < 40; i += 1) mastery = masteryAfterCheck(mastery, discountJudgeScore(passed), { passed, multipleChoice: false });
+    return Math.round(statsOf({ mastery: [mastery] }).iq);
+  };
+  assert.deepEqual([written(false), written(true)], [0, 100]);
+});
+
+test("each stage opens at the number of concepts the rank table gives", () => {
+  const rest = { iq: 100, recall: 100, grit: 100, streak: 100, total: 100, followups: 5 };
+  const stageWith = (concepts: number) => qualifiedStage({ ...rest, range: statsOf({ mastery: Array(concepts).fill(0.8) }).range });
+  assert.deepEqual([2, 3, 4, 5, 6, 7, 8].map(stageWith), ["squire", "knight", "knight", "wizard", "wizard", "king", "king"]);
+  assert.deepEqual(missedFloors("knight", { ...rest, range: 37.5 }), []);
+});
+
+test("Grit and Streak cover 0 to 100, and only a check left unanswered counts against them", () => {
+  type Review = { outcome: string; answer?: string };
+  const checks = (groups: Review[][]) => statsOf({ reviews: groups.flatMap((group, index) =>
+    group.map((review) => ({ source: "agent", groupId: "g" + index, occurredAt: index, ...review }))) });
+  const passed = { outcome: "pass" };
+  const skipped = { outcome: "bypass" };
+  const streaks = Array.from({ length: 13 }, (_, count) => checks([[skipped], ...Array(count).fill([passed])]).streak);
+  assert.deepEqual(streaks, [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 100, 100]);
+  const grit = new Set<number>();
+  for (let count = 0; count <= 20; count += 1) for (let partial = 0; partial <= 20 - count; partial += 1) for (let answered = 0; answered <= 5; answered += 1) {
+    const part = Array.from({ length: 5 }, (_, index) => (index < answered ? passed : skipped));
+    grit.add(Math.round(checks([...Array(count).fill([passed]), ...Array(partial).fill(part), ...Array(20 - count - partial).fill([skipped])]).grit));
+  }
+  assert.deepEqual(Array.from({ length: 101 }, (_, value) => value).filter((value) => !grit.has(value)), []);
+
+  // One answer does not cover for skipping the rest of the check.
+  assert.deepEqual([checks([[passed, skipped, skipped, skipped]]).grit, checks([[passed, skipped, skipped, skipped]]).streak], [25, 10]);
+  const alone = (review: Review) => { const stats = checks([[review]]); return [stats.grit, stats.streak]; };
+  // Wrong and then explained, or answered when the grader was down.
+  assert.deepEqual(alone({ outcome: "explained", answer: "It returns 6" }), [100, 10]);
+  assert.deepEqual(alone({ outcome: "ungraded", answer: "It returns 6" }), [100, 10]);
+  for (const outcome of ["explained", "ungraded", "bypass"]) assert.deepEqual(alone({ outcome, answer: "" }), [0, 0], outcome);
+  assert.deepEqual(alone({ outcome: "bypass", answer: "It returns 6" }), [0, 0]);
+});
+
+test("everyday review habits put Recall anywhere from 0 to 100", () => {
+  const day = 86_400_000;
+  const start = Date.UTC(2026, 10, 5);
+  const reviews = [1, 2].map((id) => ({ groupId: String(id), occurredAt: start, outcome: "pass", source: "recall" }));
+  /** A number of functions, ten unless given, reviewed on every due date for `studied` days, with the last review of `missed` of them wrong, then `away` days off. */
+  const recallAfter = (studied: number, missed: number, away: number, functions = 10) => {
+    const end = start + studied * day;
+    const cards = Array.from({ length: functions }, (_, index) => {
+      let card = advanceCard(newCard("io", start), "remembered", 1, start);
+      while (card.dueAt < end) card = advanceCard(card, "remembered", 1, card.dueAt);
+      return { ...advanceCard(card, index < missed ? "forgot" : "remembered", 1, Math.max(end, card.dueAt)), topic: "f" + index };
+    });
+    const now = Math.max(...cards.map((card) => card.lastReview)) + away * day;
+    return rankStats({ mastery: [], recall: cards, reviews, now }).recall;
+  };
+  assert.equal(recallAfter(7, 0, 0), 100);
+  assert.equal(recallAfter(7, 10, 0), 0);
+  assert.equal(recallAfter(7, 5, 0), 55.6);
+  const reached = new Set<number>();
+  // A small project up to a term's worth of functions, and anything up to a summer off.
+  for (const functions of [5, 10, 30]) {
+    for (let missed = 0; missed <= functions; missed += 1) {
+      for (let away = 0; away <= 84; away += 1) {
+        // Someone who just started, and someone a week in.
+        for (const studied of [1, 7]) reached.add(Math.round(recallAfter(studied, missed, away, functions)));
+      }
+    }
+  }
+  const gaps = Array.from({ length: 101 }, (_, value) => value).filter((value) => !reached.has(value));
+  assert.deepEqual(gaps, []);
+  // Missing more, or staying away longer, never raises it.
+  assert.ok(recallAfter(7, 3, 0) > recallAfter(7, 4, 0));
+  assert.ok(recallAfter(7, 3, 20) < recallAfter(7, 3, 10));
 });
 
 test("a failed kept chunk is due sooner than a clean pass, and a third-try score resets the card", () => {

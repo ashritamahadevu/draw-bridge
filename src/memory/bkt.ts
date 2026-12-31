@@ -14,6 +14,12 @@ export const DEFAULT_BKT: BktParams = {
   guess: 0.05,
 };
 
+/**
+ * The surest the model gets. At exactly 1 the update can never move again,
+ * so a concept that rounded up to 1 stayed there however many answers were wrong.
+ */
+export const MAX_MASTERY = 0.95;
+
 /** Guess rate for a one-correct-option question with about four choices. */
 export const MCQ_GUESS = 0.25;
 
@@ -87,8 +93,9 @@ export function masteryAfterCheck(
   check: { passed: boolean; multipleChoice: boolean },
 ): number {
   const guess = check.multipleChoice ? MCQ_GUESS : DEFAULT_BKT.guess;
-  const next = nextMastery(prior, score, { ...DEFAULT_BKT, guess });
-  return check.passed && !check.multipleChoice ? Math.max(clamp01(prior), next) : next;
+  const from = Math.min(clamp01(prior), MAX_MASTERY);
+  const next = Math.min(nextMastery(from, score, { ...DEFAULT_BKT, guess }), MAX_MASTERY);
+  return check.passed && !check.multipleChoice ? Math.max(from, next) : next;
 }
 
 /** Relative ability. A surprising score moves the rating more. */

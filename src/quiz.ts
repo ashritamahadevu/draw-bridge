@@ -15,7 +15,7 @@ import {
   subscribeQuizBypass,
   takeQuizBypass,
 } from "./state";
-import { gradedScore, logReview, misconceptionsFor, rememberCheck, scheduleReview } from "./memory/remember";
+import { findCard, gradedScore, logReview, misconceptionsFor, rememberCheck, scheduleReview } from "./memory/remember";
 import { addAttempt, saveMisgradeReport } from "./store";
 import { asksAnother, questionCredit, reviewOutcome, STEPPED_DOWN_CREDIT, totalQuestions, type ReviewResult } from "./memory/reviewBudget";
 import { highlightCode } from "./codeHighlight";
@@ -24,7 +24,8 @@ import type { AttemptOutcome, AttemptRecord, AttemptSource, CriterionVerdict, Ge
 import { sameCode } from "./debugCode";
 import { canRunDebugLocally, runDebugCases } from "./debugRun";
 import type { DocumentLock } from "./documentLock";
-import { createQuizPanel, type QuizAction, type QuizView } from "./quizPanel";
+import { createQuizPanel, type Explanation, type QuizAction, type QuizView } from "./quizPanel";
+import { dueWords, questionList } from "./quizText";
 import { newDashboardCheckId } from "./dashboard/service";
 import { resolveGuardHome } from "./agentProtocol";
 import { dogfoodFilePath, readDogfoodSettings, recordDogfoodCheck, workspaceRelativePath } from "./dogfood";
@@ -117,12 +118,32 @@ async function waitForResultClick(view: QuizView): Promise<QuizAction> {
   }
 }
 
-type Explanation = { question: string; text: string };
-
 /** Empty for a debug question: its reference is the original code, which is put back in the editor. */
 function explanationsOf(question: GeneratedQuestion): Explanation[] {
   const text = question.referenceAnswer.trim();
   return text && question.kind !== "debug" ? [{ question: question.question, text }] : [];
+}
+
+function answerText(question: GeneratedQuestion, action: QuizAction | undefined): string | undefined {
+  if (action?.type !== "submit") {
+    return undefined;
+  }
+  return question.kind === "multiple-choice" ? question.options?.[action.selectedIndex ?? -1] : action.answer?.trim() || undefined;
+}
+
+/** The answer as History shows it. Empty when nothing was submitted. */
+function savedAnswer(question: GeneratedQuestion, action: QuizAction | undefined): string {
+  return question.kind === "ordering" && action?.type === "submit"
+    ? (action.order ?? []).map((index) => question.items?.[index] ?? String(index)).join(" → ")
+    : answerText(question, action) ?? "";
+}
+
+function correctAnswer(question: GeneratedQuestion): string[] {
+  if (question.kind === "multiple-choice") {
+    const option = question.options?.[question.correctIndex ?? -1];
+    return option ? [option] : [];
+  }
+  return question.kind === "ordering" ? (question.correctOrder ?? []).flatMap((index) => question.items?.[index] ?? []) : [];
 }
 
 export type GateMeta = {
@@ -1103,6 +1124,8 @@ async function runSessionQuestions(
     }
   };
   const asked: GeneratedQuestion[] = [];
+  /** The last graded answer to each question. */
+  const answers: QuizAction[] = [];
   const questionTotal = () => (review ? totalQuestions(review.planned, results) : input.questions.length);
   let upcoming: Promise<GeneratedQuestion | null> | undefined;
   let left = false;
@@ -1138,19 +1161,37 @@ async function runSessionQuestions(
   const groupId = input.groupId ?? newDashboardCheckId();
   let failed = false;
   let questionIndex = 0;
+  const isMissed = (index: number): boolean =>
+    !results[index].solved && (results[index].missed || results[index].explained === true);
+  const explanationAt = (index: number): Explanation[] =>
+    explanationsOf(asked[index]).map((item) => {
+      const yours = answerText(asked[index], answers[index]);
+      const correct = correctAnswer(asked[index]);
+      return { ...item, number: index + 1, ...(yours ? { yours } : {}), ...(correct.length > 0 ? { correct } : {}) };
+    });
+  /** Questions whose explanation the student has already read. */
+  const read = new Set<number>();
   /**
-   * Ends the session on the explanations of every missed question, and of `requested`.
+   * Ends the session on how it went, with the explanation of every missed question not read yet.
    * Shown only then, because an earlier look would give away later questions about the same code.
    */
-  const showExplanations = async (message: string, requested?: GeneratedQuestion): Promise<void> => {
-    const explanations = asked.flatMap((question, index) =>
-      question === requested || (results[index].missed && !results[index].solved) ? explanationsOf(question) : []);
-    if (explanations.length === 0) {
+  const showSummary = async (): Promise<void> => {
+    const missed = results.flatMap((_, index) => (isMissed(index) ? [index] : []));
+    const explanations = missed.filter((index) => !read.has(index)).flatMap(explanationAt);
+    // A debug question has no explanation, so there may be nothing to say.
+    if (explanations.length === 0 && read.size === 0) {
       return;
     }
     // Leaving this screen open must not hold up the schedule.
     await scheduleOnce(context, input, session);
-    view.showFeedback({ message, explained: true, allowNextQuestion: false, explanations });
+    const counted = results.filter((result) => result.score !== null || result.explained);
+    const card = review && findCard(context, review.target.cardId);
+    const due = card && session.scheduled ? " " + (input.topic ?? "This function") + " is due again " + dueWords(card.dueAt, Date.now()) + "." : "";
+    view.showFeedback({
+      message: (review ? "Review done: " : "Check done: ") + counted.filter((result) => result.solved).length + " of " + counted.length + " right",
+      detail: "You missed " + questionList(missed.map((index) => index + 1)) + "." + due,
+      explained: true, allowNextQuestion: false, explanations,
+    });
     await waitForResultClick(view);
   };
   /** Asks one question to the end. `end` is set when that also ends the session. */
@@ -1194,16 +1235,33 @@ async function runSessionQuestions(
         followups: 0,
         filePath: record.filePath,
         question: question.question,
+        studentAnswer: savedAnswer(question, answers[asked.length - 1]),
         feedback,
         askedForExplanation: outcome === "explained",
         explanation: outcome === "explained" ? explanationsOf(question)[0]?.text ?? "" : "",
         judgeConfigId: record.judgeConfigId,
       });
     };
-    const explain = async (): Promise<void> => {
+    /** Explains this question, then goes on to the next. After the last one, the summary explains it. */
+    const explain = async (): Promise<{ end?: boolean }> => {
+      result.explained = true;
       await saveUnscored("explained");
       await reveal(view.column());
-      await showExplanations("Explanation", question);
+      const index = asked.length - 1;
+      const explanations = explanationAt(index);
+      const more = review ? asksAnother(review.planned, results) : asked.length < input.questions.length;
+      if (!more || explanations.length === 0) {
+        return {};
+      }
+      prepareNext(true);
+      read.add(index);
+      view.showFeedback({ message: "Here is the explanation", explained: true, allowNextQuestion: true, explanations });
+      const click = await waitForResultClick(view);
+      if (click.type === "next_question") {
+        return {};
+      }
+      view.close();
+      return { end: click.type !== "cancel" };
     };
     // Without this, a closed file looks like a review that failed to open the code.
     const note = review?.place && !session.shown && codeOpens(question) === "after-answer"
@@ -1217,8 +1275,11 @@ async function runSessionQuestions(
       view.close();
       return { end: false };
     }
-    if (action.type === "bypass" || action.type === "explain") {
-      await (action.type === "bypass" ? saveUnscored("bypass") : explain());
+    if (action.type === "explain") {
+      return explain();
+    }
+    if (action.type === "bypass") {
+      await saveUnscored("bypass");
       view.close();
       return { end: true };
     }
@@ -1257,7 +1318,9 @@ async function runSessionQuestions(
         prepareNext(true);
       }
     };
+    const answerIndex = questionIndex - 1;
     const gradeCurrent = async (current: QuizAction): Promise<void> => {
+      answers[answerIndex] = current;
       passed = false;
       ungraded = false;
       score = 0;
@@ -1309,8 +1372,12 @@ async function runSessionQuestions(
       } else {
         view.showFeedback({ message: "Edit the code in the editor, then submit again." });
         const retry = await waitForQuizAction(view);
-        if (retry.type === "cancel" || retry.type === "bypass" || retry.type === "explain") {
-          await saveUnscored(retry.type === "bypass" ? "bypass" : retry.type === "explain" ? "explained" : "ungraded");
+        if (retry.type === "explain") {
+          await restoreDebug(plant);
+          return explain();
+        }
+        if (retry.type === "cancel" || retry.type === "bypass") {
+          await saveUnscored(retry.type === "bypass" ? "bypass" : "ungraded");
           await restoreDebug(plant);
           view.close();
           return { end: retry.type !== "cancel" };
@@ -1371,8 +1438,11 @@ async function runSessionQuestions(
         action = follow;
         break;
       }
-      if (follow.type === "bypass" || follow.type === "explain") {
-        await (follow.type === "bypass" ? saveUnscored("bypass") : explain());
+      if (follow.type === "explain") {
+        return explain();
+      }
+      if (follow.type === "bypass") {
+        await saveUnscored("bypass");
         view.close();
         return { end: true };
       }
@@ -1442,10 +1512,6 @@ async function runSessionQuestions(
       filePath: record.filePath,
     });
     const masteryAfter = ungraded ? undefined : await rememberCheck(context, record, { schedule: !review });
-    const submitted = action.type === "submit" ? action : undefined;
-    const answer = question.kind === "multiple-choice" ? question.options?.[submitted?.selectedIndex ?? -1] ?? ""
-      : question.kind === "ordering" ? (submitted?.order ?? []).map((i) => question.items?.[i] ?? String(i)).join(" → ")
-      : submitted?.answer ?? "";
     await logReview(context, {
       eventId: checkId,
       concepts: record.conceptTags,
@@ -1463,7 +1529,7 @@ async function runSessionQuestions(
       masteryAfter,
       filePath: record.filePath,
       question: question.question,
-      studentAnswer: answer,
+      studentAnswer: savedAnswer(question, action),
       feedback: disputed
         ? "Counted as correct."
         : ungraded
@@ -1497,7 +1563,7 @@ async function runSessionQuestions(
     }
   }
   if (!left) {
-    await showExplanations("Here is what you missed");
+    await showSummary();
   }
   view.close();
   return !failed;

@@ -1333,6 +1333,8 @@
 .file-map-empty { position: absolute; top: 280px; left: 48px; right: 48px; color: #9aab9e; }
 /* Level with the map. The two lists share what the selected file leaves, and each scrolls when it needs more. */
 .file-map-side { position: absolute; left: 952px; top: 148px; width: 390px; height: 760px; display: grid; grid-template-rows: auto minmax(96px, auto) minmax(96px, auto); align-content: start; gap: 16px; }
+.file-map-hint { position: absolute; left: 952px; top: 920px; width: 390px; margin: 0; padding: 10px 24px; box-sizing: border-box; color: #d7eee0; font: 14px/1.45 "Inter", Arial, sans-serif; }
+.file-map-hint:not(:empty) { border-radius: 18px; background: #172019; }
 .file-map-list { display: flex; flex-direction: column; min-height: 0; padding-block: 18px; }
 .file-map-list .file-map-scroll { margin-top: 0; }
 .file-map-scroll > button:first-child { margin-top: 0; }

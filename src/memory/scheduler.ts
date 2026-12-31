@@ -107,14 +107,20 @@ export function scoreToQuality(score: number): number {
   return 1;
 }
 
-/** Chance the student still recalls the concept. Computed, not stored. */
+/** Chance of still remembering a function on the day its review is due. */
+export const RECALL_WHEN_DUE = 0.9;
+
+/**
+ * Chance the student still recalls the concept. Computed, not stored.
+ * Only scores shown to the student use it. The schedule does not, so changing it moves no due date.
+ */
 export function retrievability(card: Pick<RecallCard, "lastReview" | "stability">, now: number): number {
   if (card.lastReview <= 0) {
     return 0;
   }
   const elapsedDays = Math.max(0, (now - card.lastReview) / DAY_MS);
   const stability = Math.max(card.stability, 0.1);
-  return Math.exp(-elapsedDays / stability);
+  return RECALL_WHEN_DUE ** (elapsedDays / stability);
 }
 
 export function isDue(card: RecallCard, now: number): boolean {

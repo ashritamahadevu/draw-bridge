@@ -24,6 +24,8 @@ export type ReviewResult = {
   score: number | null;
   /** More than one good answer, such as a tradeoff. Missing one is weaker evidence of forgetting. */
   open?: boolean;
+  /** The student asked for the explanation instead of getting it right. */
+  explained?: boolean;
 };
 
 /** Credit for missing an open question and then tracing the same function correctly. */
@@ -64,10 +66,12 @@ export function questionCredit(solved: boolean, tries: number, partial: number):
  * The weakest question decides. An average would let one easy answer cancel out a miss.
  */
 export function reviewOutcome(results: readonly ReviewResult[]): { outcome: RecallOutcome; score: number } | undefined {
-  const graded = results.flatMap((result) => (result.score === null ? [] : [{ ...result, score: result.score }]));
-  if (graded.length === 0) {
+  if (results.every((result) => result.score === null)) {
     return undefined;
   }
+  // Reading the explanation earns nothing, so right answers after it do not make the function remembered.
+  const graded = results.flatMap((result) =>
+    result.score !== null || result.explained ? [{ ...result, score: result.score ?? 0 }] : []);
   // The student could not argue the design, but still knows what the function does.
   const settled = graded.map((result, index) =>
     result.open && !result.solved && graded.slice(index + 1).some((later) => !later.open && later.solved)

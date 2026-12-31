@@ -81,6 +81,11 @@ const hubDots = (() => {
   return dots;
 })();
 
+const editorNames: Record<string, string> = {
+  vscode: "VS Code", "vscode-insiders": "VS Code Insiders", cursor: "Cursor", windsurf: "Windsurf", vscodium: "VSCodium",
+};
+const HINT_MS = 15_000;
+
 type Project = Pick<ProjectSummary, "id" | "name">;
 
 export default function MapAllScreen({ dataVersion, project, onProjectChange }: {
@@ -94,6 +99,7 @@ export default function MapAllScreen({ dataVersion, project, onProjectChange }: 
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [showAll, setShowAll] = useState(false);
   const [error, setError] = useState("");
+  const [opening, setOpening] = useState<{ editor: string } | null>(null);
   const projectId = showAll ? undefined : project?.id;
 
   useEffect(() => {
@@ -155,7 +161,14 @@ export default function MapAllScreen({ dataVersion, project, onProjectChange }: 
   const openReview = async (review: ReviewLink) => {
     const result = await window.drawbridge?.openRecall(review);
     setError(result && !result.ok ? result.error : "");
+    // The first time, the editor asks for permission before it comes to the front, so the click can look like it did nothing.
+    setOpening(result?.ok ? { editor: editorNames[review.editor ?? "vscode"] ?? "your editor" } : null);
   };
+  useEffect(() => {
+    if (!opening) return;
+    const timer = window.setTimeout(() => setOpening(null), HINT_MS);
+    return () => window.clearTimeout(timer);
+  }, [opening]);
   const matches = (file: MapFile) => {
     if (filter === "strong") return file.status === "understood";
     if (filter === "review") return file.core && file.status !== "understood" && file.status !== "skipped";
@@ -320,6 +333,9 @@ export default function MapAllScreen({ dataVersion, project, onProjectChange }: 
           </div>
         </section>
       </aside>
+      <p className="file-map-hint" role="status">
+        {opening && <>Opening in {opening.editor}. If nothing happens, switch to it and click <strong>Open</strong>.</>}
+      </p>
     </div>
   );
 }
