@@ -41,6 +41,16 @@ function resolveImport(spec: string, fromPath: string, paths: string[]): string 
   return paths.find((p) => p.endsWith("/" + base + ".py") || p.endsWith("/" + base + ".ts") || p.endsWith("/" + base + ".js") || p === base);
 }
 
+/**
+ * Whether a file holds application code, as opposed to config, markup, or a file with almost no logic.
+ * `path` is relative to the project, so a folder above it called "build" does not count.
+ * Without any text to read, the path alone decides.
+ */
+export function isCoreFile(path: string, text: string | undefined, centrality = 0): boolean {
+  if (BOILERPLATE.test(path)) return false;
+  return !text?.trim() || centrality > 0 || complexityOf(text) >= 2 || /(^|\/)(app|main|index)\./.test(path);
+}
+
 export function buildProjectMap(files: { path: string; text: string }[]): ProjectFile[] {
   const paths = files.map((file) => file.path.replace(/\\/g, "/"));
   const imports = new Map<string, string[]>();
@@ -69,7 +79,7 @@ export function buildProjectMap(files: { path: string; text: string }[]): Projec
     const centrality = (inbound.get(path) ?? 0) + outgoing.length;
     const complexity = complexityOf(file.text);
     const boilerplate = BOILERPLATE.test(path);
-    const core = !boilerplate && (centrality > 0 || complexity >= 2 || /(^|\/)(app|main|index)\./.test(path));
+    const core = isCoreFile(path, file.text, centrality);
     return {
       path,
       core,

@@ -348,6 +348,17 @@ export function hookCommand(nodePath: string, scriptPath: string, args: string[]
   return [quoteArg(nodePath), quoteArg(scriptPath), ...args.map((arg) => quoteArg(arg))].join(" ");
 }
 
+/**
+ * Codex on Windows runs hooks through PowerShell. A line that starts with a quoted path is only
+ * text there, so the program needs `&` in front. Single quotes keep `$` in a path as it is.
+ */
+export function codexHookCommand(nodePath: string, scriptPath: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== "win32") {
+    return hookCommand(nodePath, scriptPath);
+  }
+  return ["&", ...[nodePath, scriptPath].map((part) => `'${part.replace(/'/g, "''")}'`)].join(" ");
+}
+
 /** Puts generated hunks back into a file that does not yet contain them. */
 export function applyHunks(text: string, hunks: AgentHunk[]): string {
   let next = text;
@@ -665,6 +676,7 @@ export function planHookInstall(opts: {
   antigravity?: ConfigInput;
   /** Only refresh agents that already have our hooks. Never adds them to another agent. */
   upgradeOnly?: boolean;
+  platform?: NodeJS.Platform;
 }): HookInstallPlan {
   const scriptPath = path.join(guardDirectory(opts.homeDir), "notify.js");
   const command = hookCommand(opts.nodePath, scriptPath);
@@ -714,8 +726,14 @@ export function planHookInstall(opts: {
     "Codex",
     path.join(opts.homeDir, ".codex", "hooks.json"),
     opts.codex,
-    // Codex skips a changed hook until the user trusts it again, so an automatic upgrade leaves the message out.
-    (value) => mergeCodexHooks(value, command, pauseCommand, opts.upgradeOnly ? undefined : PAUSE_STATUS_MESSAGE),
+    (value) => {
+      const notify = codexHookCommand(opts.nodePath, scriptPath, opts.platform);
+      const pause = pauseCommand && codexHookCommand(opts.nodePath, path.join(guardDirectory(opts.homeDir), "pause.js"), opts.platform);
+      // Codex skips a changed hook until the user trusts it again, so an automatic upgrade
+      // adds the message only when something else has to change anyway.
+      const quiet = opts.upgradeOnly ? mergeCodexHooks(value, notify, pause) : undefined;
+      return quiet && !quiet.changed ? quiet : mergeCodexHooks(value, notify, pause, PAUSE_STATUS_MESSAGE);
+    },
   );
   merge(
     "Cursor",
@@ -1386,7 +1404,8 @@ function mergeCodexHooks(
   const { root, hooks, changed: createdHooks } = hooksObject(value, "Codex hooks");
   let changed = createdHooks;
   changed = upsertClaudeEvent(hooks, "PreToolUse", command, false, CODEX_MATCHER) || changed;
-  changed = upsertClaudeEvent(hooks, "PostToolUse", command, true, CODEX_MATCHER) || changed;
+  // Codex skips async hooks, and without this one no edit is ever reported.
+  changed = upsertClaudeEvent(hooks, "PostToolUse", command, false, CODEX_MATCHER) || changed;
   if (pauseCommand) {
     changed = upsertPauseHook(hooks, "PreToolUse", pauseCommand, CODEX_PAUSE_MATCHER, 600, statusMessage) || changed;
   }

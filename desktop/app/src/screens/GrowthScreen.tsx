@@ -23,7 +23,7 @@ function weekLabel(start: number): string {
   return new Date(start).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
-export default function GrowthScreen() {
+export default function GrowthScreen({ dataVersion }: { dataVersion: number }) {
   const [weeksBack] = useState<6 | 12 | 0>(6);
   const [page, setPage] = useState<GrowthPage>(empty);
   const [goal, setGoal] = useState(80);
@@ -46,6 +46,7 @@ export default function GrowthScreen() {
         if (!active) return;
         if (!result.ok) throw new Error(result.error);
         setPage(result.data);
+        setError("");
         const [home, rank] = await Promise.all([window.drawbridge.readHome(), window.drawbridge.readRank()]);
         if (!active) return;
         if (home.ok) setTopics(home.data.weakPoints);
@@ -57,7 +58,7 @@ export default function GrowthScreen() {
       }
     })();
     return () => { active = false; };
-  }, []);
+  }, [dataVersion]);
 
   const weeks = useMemo(() => {
     const end = monday(Date.now());

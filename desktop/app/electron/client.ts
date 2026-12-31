@@ -148,7 +148,8 @@ export class DashboardClient {
     return this.request("/v1/status", (v): v is ConnectionStatus => {
       const s = v as ConnectionStatus | null;
       return !!s && s.schemaVersion === 1 && typeof s.extensionConnected === "boolean" &&
-        timestamp(s.lastSeenAt) && timestamp(s.lastSyncedAt);
+        timestamp(s.lastSeenAt) && timestamp(s.lastSyncedAt) &&
+        (s.revision === undefined || Number.isSafeInteger(s.revision));
     });
   }
 

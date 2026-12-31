@@ -38,6 +38,9 @@ test("read-only client reads the real backend, refreshes and paginates without e
       totalChecks: 1, scoredChecks: 0, unscoredChecks: 1, averageScoreOutOfFive: null,
     }]);
     const status = await client.readStatus();
+    backend.database.insert({ ...event, eventId: "isolated-second" });
+    const later = await client.readStatus();
+    assert.ok(status.ok && later.ok && later.data.revision !== status.data.revision, "saving an event changes the revision");
     assert.equal(status.ok, true);
     assert.equal(JSON.stringify(status).includes(token), false);
     await fs.writeFile(path.join(directory, "pairing-token"), "b".repeat(64));

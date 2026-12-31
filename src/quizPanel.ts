@@ -15,7 +15,7 @@ export type QuizAction =
 export type QuizView = {
   /** Where the quiz is now. The student can drag it to another column. */
   column(): vscode.ViewColumn | undefined;
-  showQuestion(question: GeneratedQuestion, progress?: { index: number; total: number }, eliminated?: number[]): void;
+  showQuestion(question: GeneratedQuestion, progress?: { index: number; total: number }, eliminated?: number[], note?: string): void;
   /** Shown while the model writes another question. */
   showWriting(): void;
   showFeedback(opts: {
@@ -307,6 +307,12 @@ function getWebviewHtml(
       letter-spacing: 0.02em;
       color: #74ab7b;
       line-height: 1.5;
+    }
+    .q-note {
+      margin: -8px 0 16px;
+      font-size: 0.85em;
+      line-height: 1.5;
+      color: #a2b1a5;
     }
     .answer-area { margin-bottom: 14px; }
 
@@ -1000,6 +1006,7 @@ function getWebviewHtml(
     <div class="question-card">
       <p id="q-goal" class="q-goal hidden"></p>
       <p id="question-text" class="question-text"></p>
+      <p id="q-note" class="q-note hidden"></p>
       <div id="answer-area" class="answer-area"></div>
       <button type="button" class="submit-pill" id="submit-btn" aria-label="Submit answer">
         Submit!
@@ -1084,6 +1091,7 @@ function getWebviewHtml(
   var qLabelEl          = document.getElementById("q-label");
   var progressEl        = document.getElementById("progress-dots");
   var questionTextEl    = document.getElementById("question-text");
+  var qNoteEl           = document.getElementById("q-note");
   var qGoalEl           = document.getElementById("q-goal");
   var answerAreaEl      = document.getElementById("answer-area");
   var submitBtn         = document.getElementById("submit-btn");
@@ -1273,6 +1281,8 @@ function getWebviewHtml(
     validationMsgEl.textContent = "";
     setGoblinState(URI_SLEEP, true);
     questionTextEl.textContent = payload.questionText || "";
+    qNoteEl.textContent = payload.note || "";
+    qNoteEl.classList.toggle("hidden", !payload.note);
     lastAnswer = "";
     renderAnswerArea(payload.kind || "free-text", payload);
     showScreen("screen-question");
@@ -1841,7 +1851,7 @@ export function createQuizPanel(
       return disposed ? undefined : panel.viewColumn;
     },
 
-    showQuestion(question: GeneratedQuestion, nextProgress?: { index: number; total: number }, eliminated?: number[]): void {
+    showQuestion(question: GeneratedQuestion, nextProgress?: { index: number; total: number }, eliminated?: number[], note?: string): void {
       if (disposed) return;
       if (nextProgress) shownProgress = nextProgress;
       post({
@@ -1852,6 +1862,7 @@ export function createQuizPanel(
         options: question.options ?? [],
         items: question.items ?? [],
         eliminated: eliminated ?? [],
+        note: note ?? "",
         progressIndex: shownProgress?.index ?? 1,
         progressTotal: shownProgress?.total ?? 1,
       });

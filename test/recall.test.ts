@@ -8,7 +8,7 @@ import { DashboardDatabase } from "../desktop/backend/database";
 import { DashboardOutbox } from "../src/dashboard/outbox";
 import type { RecallEvent } from "../src/dashboard/protocol";
 import { clearQuestionCache } from "../src/llm";
-import { dueCards, getCards, getGoalProgress, getMastery, rememberCheck, scheduleReview } from "../src/memory/remember";
+import { describeSavedFiles, dueCards, getCards, getFileKnowledge, getGoalProgress, getMastery, rememberCheck, scheduleReview } from "../src/memory/remember";
 import { deservesCard, labelOf, locate, targetFor } from "../src/memory/reviewTarget";
 import { durableState } from "../src/memory/durableState";
 import { CODE_OPENS, runSession } from "../src/quiz";
@@ -242,6 +242,42 @@ test("a check schedules its function once, and repeat passes that day do not str
   assert.equal(getCards(context as never).length, 1);
   assert.equal(cardOf(context, target)!.intervalDays, 1);
   assert.equal(cardOf(context, target)!.repetitions, 1);
+});
+
+test("a passed file is core only when it is application code, and files saved before that are corrected", async (t) => {
+  const { root, context } = await setUp(t, {
+    "src/camera.py": CAMERA, "src/limits.py": "WIDTH = 640\n", "tests/test_camera.py": CAMERA, "README.md": "If it fails, retry while the camera is on.\n",
+  });
+  const pass = (file: string) => rememberCheck(context as never, {
+    timestamp: 9, language: "python", charCount: 1, mode: "free-text", conceptTags: ["io"], passed: true, followups: 0,
+    judgeConfigId: "x", score: 1, filePath: path.join(root, file),
+  });
+  const saved = () => Object.fromEntries(getFileKnowledge(context as never).map((row) => [path.relative(root, row.path).replace(/\\/g, "/"), row.core]));
+  const right = { "src/camera.py": true, "src/limits.py": false, "tests/test_camera.py": false, "README.md": false, "src/unwritten.py": true };
+  for (const file of Object.keys(right)) await pass(file);
+  assert.deepEqual(saved(), right);
+
+  const gone = { path: path.join(root, "src/deleted.py"), concepts: ["io"], passed: true, aiWritten: true, updatedAt: 9 };
+  const elsewhere = { ...gone, path: __filename };
+  const old = getFileKnowledge(context as never).filter((row) => !row.path.endsWith("unwritten.py")).map(({ core: _core, ...row }) => row);
+  await context.globalState.update("comprehensionGuard.fileKnowledge", [...old, gone, elsewhere]);
+  await describeSavedFiles(context as never);
+  const rows = getFileKnowledge(context as never);
+  assert.deepEqual(rows.map((row) => row.core), [true, false, false, false, undefined, undefined]);
+  assert.ok(rows.every((row) => row.updatedAt === 9), "correcting a file is not a new check");
+});
+
+test("a corrected file reaches the dashboard as core", async (t) => {
+  const { root, context } = await setUp(t);
+  const box = path.join(root, "box");
+  settings.set("comprehensionGuard.desktopSyncEnabled", true);
+  const file = { path: path.join(root, "src/camera.py").replace(/\\/g, "/"), concepts: ["io"], passed: true, aiWritten: true, updatedAt: 9 };
+  await context.globalState.update("comprehensionGuard.fileKnowledge", [file]);
+  const sent: { type: string; path: string; core: boolean; updatedAt: number }[] = [];
+  t.mock.method(DashboardOutbox.prototype, "enqueue", async (event: never) => { sent.push(event); });
+  t.mock.method(DashboardOutbox.prototype, "flush", async () => undefined);
+  await describeSavedFiles({ ...context, globalStorageUri: { fsPath: box } } as never);
+  assert.deepEqual(sent.filter((event) => event.type === "file.updated").map(({ path: at, core, updatedAt }) => ({ at, core, updatedAt })), [{ at: "src/camera.py", core: true, updatedAt: 9 }]);
 });
 
 test("goals are counted per concept, and a check from before goals counts as a trace", async (t) => {
@@ -563,12 +599,15 @@ test("purpose and tradeoff questions keep the code closed until the first answer
   await tracedBefore(context, target);
   await dueCard(context, target);
   const review = startRecall(context as never, target.cardId);
-  await shown(1);
+  const panel = await shown(1);
   assert.deepEqual(editorLog, ["panel"]);
+  const notes = () => panel.questions().map((message) => (message as { note?: string }).note);
+  assert.deepEqual(notes(), ["Camera.read in src/camera.py. Answer from memory. The code opens after you answer."]);
   await answerRight(1);
   assert.deepEqual(editorLog, ["panel", "show camera.py", "highlight 9-13"]);
   await answerRight(2);
   await review;
+  assert.equal(notes().at(-1), "", "the code is open by then");
   assert.equal(editorLog.filter((line) => line.startsWith("show")).length, 1);
 });
 

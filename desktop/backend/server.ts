@@ -79,7 +79,7 @@ export async function startDashboardBackend(options: { databasePath: string; tok
       if (isPaidPath(url.pathname) && !hasFeature(keyDir, "interview")) { reply(402, subscriptionRequired()); return; }
       if (req.method === "GET" && url.pathname === "/v1/status") {
         reply(200, { schemaVersion: 1, extensionConnected: lastSeenAt !== null && Date.now() - lastSeenAt < 45000,
-          lastSeenAt, lastSyncedAt: database.lastReceivedAt }); return;
+          lastSeenAt, lastSyncedAt: database.lastReceivedAt, revision: database.revision }); return;
       }
       if (req.method === "GET" && url.pathname === "/v1/commits") {
         const projectId = url.searchParams.get("projectId");

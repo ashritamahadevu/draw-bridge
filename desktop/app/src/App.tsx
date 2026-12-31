@@ -9,6 +9,7 @@ import SetupScreen from "./screens/SetupScreen";
 import type { ProjectSummary } from "../electron/contract";
 import MapAllScreen from "./screens/MapAllScreen";
 import InterviewScreen from "./screens/InterviewScreen";
+import { useDataVersion } from "./useDataVersion";
 
 type Screen = "home" | "history" | "growth" | "map" | "interview";
 type UpdateStatus = { phase: "downloading" | "ready" | "error"; version: string | null; message: string | null };
@@ -47,10 +48,13 @@ const toolbarOffsets: Record<Screen, number> = {
 };
 
 export default function App() {
+  const dataVersion = useDataVersion();
   const [screen, setScreen] = useState<Screen>("home");
   const [homePanel, setHomePanel] = useState<HomePanel>("home");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedProject, setSelectedProject] = useState<Pick<ProjectSummary, "id" | "name"> | null>(null);
+  const [checkToOpen, setCheckToOpen] = useState<string | null>(null);
+  const [checksExpanded, setChecksExpanded] = useState(false);
   const [toolbarMotion, setToolbarMotion] = useState({
     from: 0,
     to: 0,
@@ -96,6 +100,7 @@ export default function App() {
   const navigateTo = useCallback(
     (destination: Screen) => {
       setSettingsOpen(false);
+      setCheckToOpen(null);
       if (destination === "home") setHomePanel("home");
       if (destination === screen) return;
       if (destination === "interview" || screen === "interview") {
@@ -136,13 +141,24 @@ export default function App() {
       >
         <div className="screen-transition" key={setupOpen ? "setup" : screen + (settingsOpen ? "-settings" : screen === "home" ? "-" + homePanel : "")}>
           {!setupChecked ? null : setupOpen ? <SetupScreen onDone={() => setSetupOpen(false)} /> : settingsOpen ? <SettingsScreen onBack={() => setSettingsOpen(false)} onSetup={() => setSetupOpen(true)} /> : screen === "home" ? homePanel === "projects" ? <ProjectsScreen
+            dataVersion={dataVersion}
             onOpenProject={project => { setSelectedProject(project); navigateTo("history"); }}
             onOpenHistory={() => { setSelectedProject(null); navigateTo("history"); }}
-          /> : <HomeScreen onOpenProjects={() => setHomePanel("projects")} /> : screen === "history" ? <HistoryScreen
+          /> : <HomeScreen
+            dataVersion={dataVersion}
+            onOpenProjects={() => setHomePanel("projects")}
+            onOpenCheck={eventId => { setSelectedProject(null); navigateTo("history"); setCheckToOpen(eventId); }}
+          /> : screen === "history" ? <HistoryScreen
             key={selectedProject?.id ?? "all"}
+            dataVersion={dataVersion}
+            checkToOpen={checkToOpen}
+            onCheckOpened={() => setCheckToOpen(null)}
+            expanded={checksExpanded}
+            onExpandedChange={setChecksExpanded}
             project={selectedProject}
             onProjectChange={setSelectedProject}
-          /> : screen === "growth" ? <GrowthScreen /> : screen === "interview" ? <InterviewScreen /> : <MapAllScreen
+          /> : screen === "growth" ? <GrowthScreen dataVersion={dataVersion} /> : screen === "interview" ? <InterviewScreen /> : <MapAllScreen
+            dataVersion={dataVersion}
             project={selectedProject}
             onProjectChange={setSelectedProject}
           />}

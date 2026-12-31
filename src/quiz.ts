@@ -1031,6 +1031,8 @@ function codeOpens(question: GeneratedQuestion): "start" | "after-answer" {
 
 export type SessionReview = {
   target: ReviewTarget;
+  /** What the function is called and where it is, for a question asked while its code is closed. */
+  place?: string;
   /** Questions to ask if none are missed. */
   planned: number;
   /** Writes one more question about the same function. Null ends the review early. */
@@ -1203,7 +1205,11 @@ async function runSessionQuestions(
       await reveal(view.column());
       await showExplanations("Explanation", question);
     };
-    view.showQuestion(question, { index: questionIndex, total: questionTotal() });
+    // Without this, a closed file looks like a review that failed to open the code.
+    const note = review?.place && !session.shown && codeOpens(question) === "after-answer"
+      ? review.place + ". Answer from memory. The code opens after you answer."
+      : undefined;
+    view.showQuestion(question, { index: questionIndex, total: questionTotal() }, undefined, note);
     prepareNext(questionIndex < questionTotal());
     let action = await waitForQuizAction(view);
     if (action.type === "cancel") {

@@ -3,6 +3,7 @@ import BrandLogo from "../components/BrandLogo";
 import Toolbar from "../components/Toolbar";
 import type { HomeSummary, RankReport } from "../../electron/contract";
 import type { ReviewEvent } from "../../../../src/dashboard/protocol";
+import { checkName } from "../../../../src/dashboard/checkName";
 import { readGoblinName } from "../goblinName";
 import { goblinSprites } from "../goblinSprites";
 
@@ -223,14 +224,15 @@ function StatsCard({ rank }: { rank: RankReport | null }) {
   );
 }
 
-function PasteDial({ review, index, loading }: { review?: ReviewEvent; index: number; loading: boolean }) {
+function PasteDial({ review, index, loading, onOpen }: { review?: ReviewEvent; index: number; loading: boolean; onOpen: (eventId: string) => void }) {
   const score = review?.score ?? null;
   const filledTicks = score === null ? 0 : Math.round(score * 60);
   const label = loading ? "Loading" : !review ? "No check" : score === null ? "Not scored" :
     (score * 100).toLocaleString(undefined, { maximumFractionDigits: 1 }) + "%";
+  const named = review ? checkName(review) : null;
 
   return (
-    <article className="relative h-[126px] w-[174px]" aria-label={"Recent check " + (index + 1)}
+    <article className="relative h-[146px] w-[174px]" aria-label={"Recent check " + (index + 1)}
       title={review ? review.project.name + " · " + review.outcome + " · " + review.question : "No saved check"}>
       <div className="absolute top-[11px] left-[46px] h-[82px] w-[82px]">
         {Array.from({ length: 60 }, (_, tickIndex) => (
@@ -250,14 +252,17 @@ function PasteDial({ review, index, loading }: { review?: ReviewEvent; index: nu
           {label}
         </strong>
       </div>
-      <p className="absolute bottom-[7px] left-0 w-full text-center font-['Inter:Semi_Bold'] text-[13px] leading-[20px] font-semibold text-[#74ab7b]">
-        Recent Check #{index + 1}
-      </p>
+      {named && <>
+        <p className="absolute top-[99px] left-0 w-full truncate text-center font-['Inter:Semi_Bold'] text-[13px] leading-[20px] font-semibold text-[#74ab7b]">{named.name}</p>
+        <p className="absolute top-[119px] left-0 w-full truncate text-center font-['Inter:Medium'] text-[12px] leading-[18px] font-medium text-[#748376]">{named.detail}</p>
+      </>}
+      {review && named && <button aria-label={"Open " + named.name + " in History"} className="recent-check-open" type="button"
+        onClick={() => onOpen(review.eventId)} />}
     </article>
   );
 }
 
-function RecentPastesCard({ reviews, loading }: { reviews: ReviewEvent[]; loading: boolean }) {
+function RecentPastesCard({ reviews, loading, onOpen }: { reviews: ReviewEvent[]; loading: boolean; onOpen: (eventId: string) => void }) {
   return (
     <section className="absolute top-[742px] left-[782px] h-[240px] w-[582px]">
       <div className="absolute inset-0 rounded-[20px] border border-[rgba(189,219,193,0.5)] bg-[#2b2b2b] opacity-50" />
@@ -266,22 +271,25 @@ function RecentPastesCard({ reviews, loading }: { reviews: ReviewEvent[]; loadin
       </h2>
       <div className="absolute top-[78px] left-[20px] flex gap-[10px]">
         {[0, 1, 2].map(index => (
-          <PasteDial index={index} key={reviews[index]?.eventId ?? index} review={reviews[index]} loading={loading} />
+          <PasteDial index={index} key={reviews[index]?.eventId ?? index} review={reviews[index]} loading={loading} onOpen={onOpen} />
         ))}
       </div>
     </section>
   );
 }
 
-export default function DashboardDrawbridge({ onOpenProjects }: { onOpenProjects: () => void }) {
+export default function DashboardDrawbridge({ dataVersion, onOpenProjects, onOpenCheck }: { dataVersion: number; onOpenProjects: () => void; onOpenCheck: (eventId: string) => void }) {
   const [home, setHome] = useState<HomeSummary>({ recentChecks: [], weakPoints: [] });
   const [rank, setRank] = useState<RankReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const requestNumber = useRef(0);
+  const loaded = useRef(false);
   async function refresh() {
     const request = ++requestNumber.current;
-    setLoading(true); setError("");
+    // Once there is something to show, an update replaces it without a loading state in between.
+    const quiet = loaded.current;
+    if (!quiet) { setLoading(true); setError(""); }
     try {
       if (!window.drawbridge) throw new Error("Open the desktop app to connect to saved reviews.");
       const result = await window.drawbridge.readHome();
@@ -289,9 +297,10 @@ export default function DashboardDrawbridge({ onOpenProjects }: { onOpenProjects
       if (request !== requestNumber.current) return;
       if (!result.ok) throw new Error(result.error);
       setHome(result.data);
+      loaded.current = true;
       setRank(rankResult.ok ? rankResult.data : null);
     } catch (e) {
-      if (request !== requestNumber.current) return;
+      if (request !== requestNumber.current || quiet) return;
       setHome({ recentChecks: [], weakPoints: [] });
       setRank(null);
       setError(e instanceof Error ? e.message : "Home data unavailable. Check the backend and Refresh.");
@@ -302,7 +311,7 @@ export default function DashboardDrawbridge({ onOpenProjects }: { onOpenProjects
   useEffect(() => {
     void refresh();
     return () => { requestNumber.current++; };
-  }, []);
+  }, [dataVersion]);
   const [goalTarget, setGoalTarget] = useState(() => {
     const stored = Number(window.localStorage.getItem(GOAL_TARGET_KEY));
     return Number.isFinite(stored) && stored >= 0 && stored <= 100 ? stored : 80;
@@ -421,7 +430,7 @@ export default function DashboardDrawbridge({ onOpenProjects }: { onOpenProjects
             </p>
           )}
         </div>
-        <RecentPastesCard reviews={home.recentChecks} loading={loading} />
+        <RecentPastesCard reviews={home.recentChecks} loading={loading} onOpen={onOpenCheck} />
       </div>
     </div>
   );

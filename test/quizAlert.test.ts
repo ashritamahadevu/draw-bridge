@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { test } from "node:test";
-import { planHookInstall } from "../src/agentProtocol";
+import { codexHookCommand, hookCommand, planHookInstall } from "../src/agentProtocol";
 import { quizAlertText, startQuizAlert } from "../src/quizAlert";
 import { toastXml } from "../src/windowsToast";
 
@@ -78,8 +82,8 @@ test("toast XML escapes file names and the link", () => {
   assert.ok(xml.includes('launch="vscode://p.e/quiz?windowId=3&amp;x=1"'));
 });
 
-type Hook = { command: string; statusMessage?: string };
-const install = (codex: unknown, claude: unknown, upgradeOnly: boolean) => planHookInstall({
+type Hook = { command: string; statusMessage?: string; async?: boolean };
+const install = (codex: unknown, claude: unknown, upgradeOnly: boolean, platform?: NodeJS.Platform) => planHookInstall({
   homeDir: "/home/me",
   nodePath: "/usr/bin/node",
   scriptSource: "notify",
@@ -88,6 +92,7 @@ const install = (codex: unknown, claude: unknown, upgradeOnly: boolean) => planH
   codex: codex ? { kind: "ok", value: codex } : { kind: "missing" },
   cursor: { kind: "missing" },
   upgradeOnly,
+  platform,
 });
 const written = (plan: ReturnType<typeof install>, folder: string) => {
   const write = plan.writes.find((item) => item.path.includes(folder) && item.contents.startsWith("{"));
@@ -103,6 +108,39 @@ test("Claude Code and Codex show the waiting message on the pause hook only", ()
     assert.match(pauseHooks(config)[0]?.statusMessage ?? "", /quiz is open/);
     const others = Object.values(config!.hooks).flat().flatMap((group) => group.hooks).filter((hook) => !hook.command.includes("pause.js"));
     assert.ok(others.length > 0 && others.every((hook) => hook.statusMessage === undefined));
+  }
+});
+
+test("an automatic upgrade repairs a Codex hook that PowerShell could not start or that Codex skips, once", () => {
+  // Older versions wrote the quoted form on every platform.
+  const broken = written(install(undefined, undefined, false, "linux"), ".codex");
+  const claude = written(install(undefined, undefined, false, "win32"), ".claude");
+  assert.ok(pauseHooks(broken)[0].command.startsWith('"/usr/bin/node" '));
+  broken!.hooks.PostToolUse[0].hooks[0].async = true;
+  const skipped = written(install(broken, claude, true, "linux"), ".codex");
+  assert.equal(skipped!.hooks.PostToolUse[0].hooks[0].async, undefined);
+  const plan = install(broken, claude, true, "win32");
+  assert.deepEqual(plan.installed, ["Codex"]);
+  const repaired = written(plan, ".codex");
+  const hooks = Object.values(repaired!.hooks).flat().flatMap((group) => group.hooks);
+  assert.equal(hooks.length, 3);
+  assert.ok(hooks.every((hook) => hook.async === undefined));
+  assert.ok(hooks.every((hook) => hook.command.startsWith("& '/usr/bin/node' '")));
+  assert.match(pauseHooks(repaired)[0].statusMessage ?? "", /quiz is open/);
+  assert.deepEqual(install(repaired, claude, true, "win32").installed, []);
+});
+
+test("PowerShell starts the Codex hook when the paths have spaces, quotes, and dollar signs", { skip: process.platform !== "win32" }, () => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "codex-hook-")), "it's $HOME me");
+  try {
+    fs.mkdirSync(dir);
+    const script = path.join(dir, "pause.js");
+    fs.writeFileSync(script, "process.stdin.pipe(process.stdout)");
+    const run = (command: string) => spawnSync("powershell.exe", ["-NoProfile", "-Command", command], { input: "caf\u00e9", encoding: "utf8" });
+    assert.equal(run(codexHookCommand(process.execPath, script)).stdout, "caf\u00e9");
+    assert.notEqual(run(hookCommand(process.execPath, script)).status, 0, "the older form should not start");
+  } finally {
+    fs.rmSync(path.dirname(dir), { recursive: true, force: true });
   }
 });
 

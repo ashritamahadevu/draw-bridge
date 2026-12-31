@@ -1,3 +1,5 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import * as vscode from "vscode";
 import type { AttemptRecord, ConceptMastery, FileKnowledge, GoalProgress, QuestionGoal, RecallCard, ReviewTarget } from "../types";
 import {
@@ -7,7 +9,8 @@ import {
   masteryAfterCheck,
   nextElo,
 } from "./bkt";
-import { deservesCard, labelOf, openProject } from "./reviewTarget";
+import { complexityOf, isCoreFile } from "./projectMap";
+import { deservesCard, isTestPath, labelOf, openProject } from "./reviewTarget";
 import { advanceCard, newCard, type RecallOutcome } from "./scheduler";
 import { recordFile, recordMastery, recordProfile, recordRecallCard, recordReview, recordSettings } from "../dashboard/service";
 import { queueCard, queueFileKnowledge, queueMastery, queueProfile, queueReview } from "./sync";
@@ -230,7 +233,29 @@ export async function rememberCheck(
   return firstMastery;
 }
 
-async function markFile(context: vscode.ExtensionContext, next: FileKnowledge): Promise<void> {
+/** Reads the file to tell application code from tests, docs, and config. */
+async function describeFile(filePath: string): Promise<Pick<FileKnowledge, "core" | "complexity">> {
+  const folder = vscode.workspace.getWorkspaceFolder?.(vscode.Uri.file(filePath));
+  const relative = folder ? path.relative(folder.uri.fsPath, filePath).replace(/\\/g, "/") : path.basename(filePath);
+  // A check can finish before the agent's new file is written, so the text may not be there yet.
+  const text = await fs.promises.readFile(filePath, "utf8").catch(() => undefined);
+  return {
+    core: !isTestPath(relative) && isCoreFile(relative, text),
+    ...(text?.trim() ? { complexity: complexityOf(text) } : {}),
+  };
+}
+
+/** Files saved before `core` was worked out never got one, which left them off the dashboard's lists. */
+export async function describeSavedFiles(context: vscode.ExtensionContext): Promise<void> {
+  for (const row of getFileKnowledge(context)) {
+    // Another project's file waits until that project is open, because the dashboard needs its folder.
+    if (row.core !== undefined || !vscode.workspace.getWorkspaceFolder?.(vscode.Uri.file(row.path)) || !fs.existsSync(row.path)) continue;
+    await markFile(context, row);
+  }
+}
+
+async function markFile(context: vscode.ExtensionContext, passed: FileKnowledge): Promise<void> {
+  const next = { ...passed, ...(await describeFile(passed.path)) };
   const rows = getFileKnowledge(context);
   const index = rows.findIndex((row) => row.path === next.path);
   if (index >= 0) {

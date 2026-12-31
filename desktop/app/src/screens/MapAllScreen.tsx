@@ -83,7 +83,8 @@ const hubDots = (() => {
 
 type Project = Pick<ProjectSummary, "id" | "name">;
 
-export default function MapAllScreen({ project, onProjectChange }: {
+export default function MapAllScreen({ dataVersion, project, onProjectChange }: {
+  dataVersion: number;
   project: Project | null; onProjectChange: (project: Project | null) => void;
 }) {
   const [page, setPage] = useState<MapPage>(empty);
@@ -120,7 +121,7 @@ export default function MapAllScreen({ project, onProjectChange }: {
       }
     })();
     return () => { active = false; };
-  }, [onProjectChange, project, showAll]);
+  }, [dataVersion, onProjectChange, project, showAll]);
 
   useEffect(() => {
     let active = true;
@@ -134,7 +135,12 @@ export default function MapAllScreen({ project, onProjectChange }: {
         if (!active) return;
         if (!result.ok) throw new Error(result.error);
         setPage(result.data);
-        setSelected(result.data.files[0] ? fileKey(result.data.files[0]) : null);
+        // An update keeps the chosen file. Another project does not have it, so its first file is chosen.
+        setSelected((chosen) => {
+          const file = result.data.files.find((item) => fileKey(item) === chosen) ?? result.data.files[0];
+          return file ? fileKey(file) : null;
+        });
+        setError("");
         setDue(dueResult.ok ? dueResult.data.cards.filter((card) => card.topic) : []);
       } catch (e) {
         if (!active) return;
@@ -144,7 +150,7 @@ export default function MapAllScreen({ project, onProjectChange }: {
       }
     })();
     return () => { active = false; };
-  }, [projectId, showAll]);
+  }, [dataVersion, projectId, showAll]);
 
   const openReview = async (review: ReviewLink) => {
     const result = await window.drawbridge?.openRecall(review);
@@ -165,10 +171,17 @@ export default function MapAllScreen({ project, onProjectChange }: {
   const current = files.find((file) => fileKey(file) === selected) ?? files[0] ?? null;
   const points = useMemo(() => arrange(files, edges), [files, edges]);
   const linked = current ? edges.filter((edge) => (edge.projectId ?? "") === (current.projectId ?? "") && (edge.fromPath === current.path || edge.toPath === current.path)) : [];
-  const reviewFirst = [...page.files].filter((file) => file.core && file.status !== "skipped").sort((a, b) => a.score - b.score).slice(0, 3);
+  const reviewFirst = [...page.files].filter((file) => file.core && file.status !== "skipped").sort((a, b) => a.score - b.score);
   const fileOf = (card: DueCard) => files.find((file) => file.path === card.filePath && (file.projectId ?? "") === (card.project?.id ?? ""));
   // A function whose only check was missed is due, but its file is not on the map yet.
   const visibleDue = due.filter((card) => showAll || card.project?.id === projectId);
+  /** The file name, with its folders when another due function of the same name is in a file of the same name. */
+  const placeOf = (card: DueCard) => {
+    const path = card.filePath ?? "";
+    const alike = visibleDue.some((other) => other.topic === card.topic && other.project?.id === card.project?.id
+      && other.filePath !== card.filePath && nameOf(other.filePath ?? "") === nameOf(path));
+    return [alike ? path : nameOf(path), showAll ? card.project?.name : ""].filter(Boolean).join(" · ");
+  };
   const labelOf = (file: MapFile) => showAll && file.projectName ? nameOf(file.path) + " · " + file.projectName : nameOf(file.path);
 
   return (
@@ -272,36 +285,39 @@ export default function MapAllScreen({ project, onProjectChange }: {
             </>
           ) : <p className="file-map-linked">Select a file on the map.</p>}
         </section>
-        <section className="file-map-card" aria-label="Functions due for review">
+        <section className="file-map-card file-map-list" aria-label="Functions due for review">
           <h2>Due functions</h2>
           {visibleDue.length === 0 && <p className="file-map-linked">Nothing is due.</p>}
-          <ul className="file-map-due">
+          <ul className="file-map-due file-map-scroll">
             {visibleDue.map((card) => {
               const file = fileOf(card);
+              const label = <>{card.topic} <small>{placeOf(card)}</small></>;
               const chosen = file !== undefined && current !== null && fileKey(current) === fileKey(file);
               return (
                 <li key={card.cardId}>
                   {file ? (
                     <button className={chosen ? "is-on" : ""} type="button" title={card.filePath} onClick={() => { setFilter("all"); setSelected(fileKey(file)); }}>
-                      {card.topic}
+                      {label}
                     </button>
-                  ) : <span title={card.filePath}>{card.topic}</span>}
+                  ) : <span title={card.filePath}>{label}</span>}
                   <button className="file-map-review" type="button" onClick={() => { void openReview(card); }}>Review</button>
                 </li>
               );
             })}
           </ul>
         </section>
-        <section className="file-map-card" aria-label="Review first">
+        <section className="file-map-card file-map-list" aria-label="Review first">
           <h2>Review first</h2>
           {reviewFirst.length === 0 && <p className="file-map-linked">No checked files yet.</p>}
-          {reviewFirst.map((file) => (
-            <button key={fileKey(file)} type="button" onClick={() => { setFilter("all"); setSelected(fileKey(file)); }}>
-              <span>{labelOf(file)}</span>
-              <i style={{ width: Math.max(8, file.score * 92) }} />
-              <strong>{Math.round(file.score * 100)}%</strong>
-            </button>
-          ))}
+          <div className="file-map-scroll">
+            {reviewFirst.map((file) => (
+              <button key={fileKey(file)} type="button" onClick={() => { setFilter("all"); setSelected(fileKey(file)); }}>
+                <span>{labelOf(file)}</span>
+                <i style={{ width: Math.max(8, file.score * 92) }} />
+                <strong>{Math.round(file.score * 100)}%</strong>
+              </button>
+            ))}
+          </div>
         </section>
       </aside>
     </div>

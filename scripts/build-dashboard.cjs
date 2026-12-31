@@ -1,3 +1,6 @@
+// Paths below are from the repository root. The desktop app runs this from its own folder.
+// esbuild remembers the folder it was loaded in, so this comes first.
+process.chdir(require("node:path").join(__dirname, ".."));
 const esbuild = require("esbuild");
 const { assertDashboardRuntime } = require("./check-dashboard-runtime.cjs");
 const fs = require("node:fs");

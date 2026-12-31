@@ -48,6 +48,8 @@ export function withDemoView<T>(enabled: boolean, action: () => T): T {
 
 export class DashboardDatabase {
   private db: Database;
+  /** Goes up with every saved event, so the app can tell that a screen is out of date. Starts from the clock, so a restart reads as a change. */
+  revision = Date.now();
   constructor(file: string) {
     this.db = new DatabaseSync(file);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;
@@ -147,6 +149,7 @@ export class DashboardDatabase {
     else if (isPrepSetEvent(event)) this.insertPrep(event);
     else if (isSettingsEvent(event)) this.upsertSettings(event);
     else throw new Error("Invalid event");
+    this.revision++;
   }
 
   private insertReview(event: ReviewEvent): void {

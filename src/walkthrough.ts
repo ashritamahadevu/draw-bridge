@@ -245,6 +245,7 @@ async function reviewFunction(context: vscode.ExtensionContext, card: FunctionCa
     recall: true,
     review: {
       target,
+      place: labelOf(target) + " in " + target.filePath,
       planned: plannedQuestions(target.value, card),
       next: write,
       reveal: (quizColumn) => showCode(absolutePath, fact.startLine, fact.endLine, quizColumn),

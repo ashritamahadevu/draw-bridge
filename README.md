@@ -129,7 +129,7 @@ What you should see: ask the agent to edit a source file with a change of at lea
 
 If you are working in another window when a check opens, Windows shows a notification that names the changed file, with one reminder after a minute. Clicking it opens the editor window that has the quiz. The editor may ask once whether the extension can open the link. If Windows notifications are turned off, the editor's taskbar button flashes instead. Turn this off with `comprehensionGuard.quizNotifications`. It does not run on macOS or Linux yet.
 
-Claude Code and Codex also show "if a quiz is open in your editor, answer it to continue" while the hook holds them. Claude Code gets this message when the extension updates. For Codex, run the install command again and trust the hook in `/hooks`, because Codex skips a changed hook until you do.
+Claude Code and Codex also show "if a quiz is open in your editor, answer it to continue" while the hook holds them. Claude Code gets this message when the extension updates. For Codex, run the install command again and trust the hook in `/hooks`, because Codex skips a changed hook until you do. Older versions wrote Codex hooks that could not start on Windows, and one that Codex skipped everywhere. The extension repairs them when it updates, and you need to trust them once in `/hooks`.
 
 If the editor was not running, the event waits in `~/.comprehension-guard/inbox` for about three minutes and is picked up when the extension activates.
 

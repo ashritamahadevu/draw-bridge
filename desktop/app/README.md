@@ -79,8 +79,8 @@ on Refresh, but environment changes require restarting the desktop app.
    submit an answer. Use disposable code because guard outcomes can affect the
    inserted code. If question generation fails or a provider key is missing,
    the local explanation check is labeled ungraded and is saved as Not scored.
-6. In the desktop app choose **Refresh**. Expand the new row to inspect the
-   final recorded answer, feedback, project, concepts, file, outcome and retries.
+6. In the desktop app choose **Refresh**. Expand the new row to inspect
+   your answer, feedback, project, concepts, file and score.
    If delivery was temporarily unavailable, allow the extension's 15-second
    retry interval or run **Desktop Sync Status**, then Refresh.
 
@@ -115,7 +115,7 @@ contract. Some local-picker paths lack answer/retry details; the UI explains thi
 
 After the update from main, History reads flat review.recorded events, using the
 shared ReviewEvent type and validator. Topic, check shape and group ID are
-available in expanded details. The old nested check.recorded format is no
+stored with each event. The old nested check.recorded format is no
 longer the backend contract. Main's backend reads the review_events table;
 older checks-table records are not migrated by this desktop integration.
 No existing database or pairing file is modified by the desktop application.
@@ -129,6 +129,9 @@ approved mastery model or a threshold-based diagnosis.
 Each card shows the evidence count and a representative linked file (the newest
 scored review with a file for that concept, otherwise the newest scored review).
 The recent dials include ungraded/bypassed checks as Not scored, never zero.
+Each dial and History row is named by src/dashboard/checkName.ts from the saved
+topic, file, goal and concepts, so no name is stored. Selecting a dial opens
+History at that check with its details expanded.
 Missing concepts/checks produce empty placeholders. Home Refresh reloads these
 cards; loading and unavailable-backend states are explicit.
 
@@ -141,8 +144,10 @@ page would give incomplete results.
 History uses the mockup's pill controls, translucent rounded table, green concept
 text, muted compact dates, castle backdrop and five-block score indicators.
 Fractional scores partially fill a block; unscored records keep empty blocks and
-the Not scored label. Selecting a check expands its original data across the
-full table width. Status remains the recorded review outcome, without new
+the Not scored label. Selecting a check shows its question, answer, feedback and
+one line of details across the full table width. Git, source, group and event IDs
+stay in the database but are not shown. Expand hides the weekly summary so the
+list fills the page; Collapse or Esc brings it back. Status remains the recorded review outcome, without new
 Needs review/Strong thresholds. Pagination and the project selector remain live.
 
 ## Source and adaptation

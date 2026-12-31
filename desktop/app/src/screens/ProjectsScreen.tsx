@@ -4,33 +4,36 @@ import Toolbar from "../components/Toolbar";
 import type { ConnectionStatus, ProjectSummary } from "../../electron/contract";
 
 type Props = {
+  dataVersion: number;
   onOpenProject: (project: ProjectSummary) => void;
   onOpenHistory: () => void;
 };
 
-export default function ProjectsScreen({ onOpenProject, onOpenHistory }: Props) {
+export default function ProjectsScreen({ dataVersion, onOpenProject, onOpenHistory }: Props) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [status, setStatus] = useState<ConnectionStatus | null>(null);
   const [statusError, setStatusError] = useState("");
   const requestNumber = useRef(0);
+  const shownVersion = useRef(dataVersion);
 
-  async function load() {
+  /** A quiet load replaces what is shown only when it works, with no loading state in between. */
+  async function load(quiet = false) {
     const request = ++requestNumber.current;
-    setLoading(true); setError(""); setStatusError("");
+    if (!quiet) { setLoading(true); setError(""); setStatusError(""); }
     try {
       if (!window.drawbridge) throw new Error("Desktop bridge unavailable. Open this interface with npm.cmd start in desktop/app.");
       const [result, connection] = await Promise.all([
         window.drawbridge.readProjects(), window.drawbridge.readStatus(),
       ]);
-      if (request !== requestNumber.current) return;
+      if (request !== requestNumber.current || (quiet && !result.ok)) return;
       setProjects(result.ok ? result.data.projects : []);
       if (!result.ok) setError(result.error);
       setStatus(connection.ok ? connection.data : null);
       if (!connection.ok) setStatusError(connection.error);
     } catch (e) {
-      if (request !== requestNumber.current) return;
+      if (request !== requestNumber.current || quiet) return;
       setProjects([]); setStatus(null);
       setError(e instanceof Error ? e.message : "Could not load projects. Check the backend and Refresh.");
     } finally {
@@ -42,6 +45,11 @@ export default function ProjectsScreen({ onOpenProject, onOpenHistory }: Props) 
     void load();
     return () => { requestNumber.current++; };
   }, []);
+  useEffect(() => {
+    if (shownVersion.current === dataVersion) return;
+    shownVersion.current = dataVersion;
+    void load(!loading && !error);
+  }, [dataVersion]);
 
   return <div className="relative size-full live-history-screen">
     <Toolbar active="home" />

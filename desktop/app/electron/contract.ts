@@ -28,6 +28,8 @@ export type ProjectsPage = { projects: ProjectSummary[] };
 export type ConnectionStatus = {
   schemaVersion: 1; extensionConnected: boolean;
   lastSeenAt: number | null; lastSyncedAt: number | null;
+  /** Changes whenever the backend saves something. Absent from a backend older than this field. */
+  revision?: number;
 };
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 export type Pagination = { limit: number; offset: number };

@@ -10,7 +10,9 @@
  * the student passes, fails, or bypasses a check. If the editor is closed,
  * the tool is allowed so the agent is not trapped.
  *
- * The script always exits 0. The only stdout is a permission decision.
+ * The script always exits 0. The only stdout is a decision or a note for the
+ * agent. Claude Code, Droid, and Copilot CLI read "allow" as "skip the user's
+ * approval prompt", so a tool that may proceed gets no decision there.
  */
 
 const fs = require("fs");
@@ -132,14 +134,10 @@ function allowDecision(cursor, context) {
     }
     return decision;
   }
-  const output = {
-    hookEventName: "PreToolUse",
-    permissionDecision: "allow",
-  };
-  if (context) {
-    output.additionalContext = context;
-  }
-  return { hookSpecificOutput: output };
+  // Codex rejects a bare "allow", and drops the note that came with it.
+  return context
+    ? { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: context } }
+    : undefined;
 }
 
 function geminiAllow(context) {
@@ -158,7 +156,10 @@ function geminiDeny(agentMessage) {
 }
 
 function copilotDecision(allow, context) {
-  const decision = { permissionDecision: allow ? "allow" : "deny" };
+  if (allow) {
+    return context ? { additionalContext: context } : undefined;
+  }
+  const decision = { permissionDecision: "deny" };
   if (context) {
     decision.permissionDecisionReason = context;
   }

@@ -35,7 +35,7 @@ function tempHome(): string {
   return fs.mkdtempSync(path.join(tmpdir(), "pause-hook-"));
 }
 
-test("PreToolUse Read allows without contacting the editor", async () => {
+test("PreToolUse Read leaves the permission prompt alone and does not contact the editor", async () => {
   const home = tempHome();
   try {
     const result = await runPause(
@@ -48,19 +48,14 @@ test("PreToolUse Read allows without contacting the editor", async () => {
     );
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
-    assert.deepEqual(JSON.parse(result.stdout), {
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "allow",
-      },
-    });
+    assert.equal(result.stdout, "", "a decision here would skip the user's approval prompt");
     assert.equal(fs.existsSync(path.join(home, ".comprehension-guard", "endpoint.json")), false);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
 
-test("PreToolUse Write with no endpoint.json allows because the editor is closed", async () => {
+test("PreToolUse Write with no endpoint.json is left to the normal permission prompt", async () => {
   const home = tempHome();
   try {
     const result = await runPause(
@@ -73,12 +68,7 @@ test("PreToolUse Write with no endpoint.json allows because the editor is closed
     );
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
-    assert.deepEqual(JSON.parse(result.stdout), {
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "allow",
-      },
-    });
+    assert.equal(result.stdout, "", "a decision here would skip the user's approval prompt");
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
@@ -244,6 +234,39 @@ test("Copilot, Goose, and Antigravity pauses use each host's decision shape", as
     );
     assert.deepEqual(JSON.parse(antigravity.stdout), { decision: "deny", reason: "wait" });
     assert.equal(antigravity.stdout.includes("CodeContent"), false);
+  } finally {
+    if (server) {
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+    }
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a check that passed sends its note without approving the tool", async () => {
+  const home = tempHome();
+  let server: Server | undefined;
+  try {
+    let agentMessage = "next chunk";
+    server = createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ allow: true, reason: "passed", userMessage: "", agentMessage }));
+    });
+    await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", () => resolve()));
+    const dir = path.join(home, ".comprehension-guard");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "endpoint.json"),
+      JSON.stringify({ port: (server.address() as { port: number }).port, token: "tok" }),
+    );
+    const write = { hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: "/tmp/a.ts", content: "x" } };
+    const copilot = { COMPREHENSION_GUARD_AGENT: "copilot" };
+    assert.deepEqual(JSON.parse((await runPause(write, home)).stdout), {
+      hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: "next chunk" },
+    });
+    assert.deepEqual(JSON.parse((await runPause(write, home, copilot)).stdout), { additionalContext: "next chunk" });
+    agentMessage = "";
+    assert.equal((await runPause(write, home)).stdout, "");
+    assert.equal((await runPause(write, home, copilot)).stdout, "");
   } finally {
     if (server) {
       await new Promise<void>((resolve) => server!.close(() => resolve()));

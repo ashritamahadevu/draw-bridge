@@ -235,6 +235,13 @@ test("installed hooks pause every agent with a pre-tool gate, including shell to
   assert.match(antiPause.hooks[0].command, /--agent=antigravity/);
 });
 
+/** The tool may run, and the user's own permission prompt still decides whether it does. */
+function assertNotBlocked(stdout: string): void {
+  if (stdout !== "") {
+    assert.equal("permissionDecision" in JSON.parse(stdout).hookSpecificOutput, false);
+  }
+}
+
 test("a held Write keeps the planned edit and tells the model to write one chunk next", async () => {
   const gate = await startGate();
   try {
@@ -259,7 +266,7 @@ test("a held Write keeps the planned edit and tells the model to write one chunk
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     const decision = JSON.parse(result.stdout);
-    assert.equal(decision.hookSpecificOutput.permissionDecision, "allow");
+    assertNotBlocked(result.stdout);
     assert.equal(decision.hookSpecificOutput.hookEventName, "PreToolUse");
     assert.match(decision.hookSpecificOutput.additionalContext, /You choose the next chunk/);
     assert.equal(decision.hookSpecificOutput.additionalContext.includes(COALESCE), false);
@@ -269,7 +276,7 @@ test("a held Write keeps the planned edit and tells the model to write one chunk
     assert.equal(gate.prompts.length, 1);
 
     const again = await runPause(claudeWrite("function next() { return 1; }", "s"), gate.home);
-    assert.equal(JSON.parse(again.stdout).hookSpecificOutput.permissionDecision, "allow");
+    assertNotBlocked(again.stdout);
     assert.equal(gate.prompts.length, 1);
   } finally {
     await gate.close();
@@ -307,7 +314,7 @@ test("a miss denies once, leaves the planned edit unchanged, and asks again on t
     assert.equal(gate.prompts.length, 2);
     gate.answer(true);
     const allowed = await second;
-    assert.equal(JSON.parse(allowed.stdout).hookSpecificOutput.permissionDecision, "allow");
+    assertNotBlocked(allowed.stdout);
   } finally {
     await gate.close();
   }
@@ -340,12 +347,12 @@ test("two writes share one open check, and a different session still has to pass
     assert.equal(gate.prompts.length, 1);
     gate.answer(true);
     const alpha = await first;
-    assert.equal(JSON.parse(alpha.stdout).hookSpecificOutput.permissionDecision, "allow");
+    assertNotBlocked(alpha.stdout);
     await waitFor(() => gate.prompts.length === 2);
     assert.equal(gate.prompts.length, 2, "beta was allowed on alpha's pass");
     gate.answer(true);
     const beta = await second;
-    assert.equal(JSON.parse(beta.stdout).hookSpecificOutput.permissionDecision, "allow");
+    assertNotBlocked(beta.stdout);
     assert.equal(gate.bodies.map(forwardedContent).join("\n").includes(OTHER), true);
     assert.equal(beta.stdout.includes(OTHER), false);
   } finally {
@@ -402,7 +409,7 @@ test("Cursor shell can pause, Cursor Read cannot, and Codex apply_patch uses the
     await waitFor(() => codex.bodies.length > 0);
     codex.answer(true);
     const result = await pending;
-    assert.equal(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision, "allow");
+    assertNotBlocked(result.stdout);
   } finally {
     await codex.close();
   }
@@ -425,13 +432,13 @@ test("agents with no pause hook, and a closed or broken editor, are not held", a
     }
 
     const closed = await runPause(claudeWrite(COALESCE, "s"), home);
-    assert.equal(JSON.parse(closed.stdout).hookSpecificOutput.permissionDecision, "allow");
+    assertNotBlocked(closed.stdout);
 
     const dir = path.join(home, ".comprehension-guard");
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "endpoint.json"), JSON.stringify({ port: 1, token: "tok" }));
     const refused = await runPause(claudeWrite(COALESCE, "s"), home);
-    assert.equal(JSON.parse(refused.stdout).hookSpecificOutput.permissionDecision, "allow");
+    assertNotBlocked(refused.stdout);
     assert.ok(refused.ms < 5_000);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
@@ -459,7 +466,7 @@ test("a garbage editor reply and a dropped connection fail open without a quiz i
       JSON.stringify({ port: (garbage.address() as { port: number }).port, token: "tok" }),
     );
     const garbled = await runPause(claudeWrite(COALESCE, "s"), home);
-    assert.equal(JSON.parse(garbled.stdout).hookSpecificOutput.permissionDecision, "allow");
+    assertNotBlocked(garbled.stdout);
     assert.equal(garbled.stdout.includes(COALESCE), false);
 
     fs.writeFileSync(
@@ -467,7 +474,7 @@ test("a garbage editor reply and a dropped connection fail open without a quiz i
       JSON.stringify({ port: (drop.address() as { port: number }).port, token: "tok" }),
     );
     const dropped = await runPause(claudeWrite(COALESCE, "s"), home);
-    assert.equal(JSON.parse(dropped.stdout).hookSpecificOutput.permissionDecision, "allow");
+    assertNotBlocked(dropped.stdout);
   } finally {
     await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
     fs.rmSync(home, { recursive: true, force: true });

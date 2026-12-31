@@ -10,7 +10,7 @@ import { OPEN_QUIZ_PATH } from "./quizNotice";
 import { revealOpenQuiz } from "./quizPanel";
 import { warmParsers } from "./sizing/parser";
 import { clearApiKey, setApiKey } from "./secrets";
-import { dueCards, getMastery, getProfile, saveProfile } from "./memory/remember";
+import { describeSavedFiles, dueCards, getMastery, getProfile, saveProfile } from "./memory/remember";
 import { showUnderstandingMapFor } from "./mapPanel";
 import { buildPrepSet, cardIdForTopic, offerLoginRecall, resumePendingReview, startRecall } from "./walkthrough";
 import { parseRecallCardId, parseRecallTopic } from "./dashboard/recallLink";
@@ -81,6 +81,7 @@ export function activate(extension: vscode.ExtensionContext): void {
   context.subscriptions.push(vscode.window.onDidChangeWindowState((windowState) => {
     if (windowState.focused) setTimeout(() => { void resumePendingReview(context); }, 500);
   }));
+  void describeSavedFiles(context);
   void resumePendingReview(context).then((resumed) => (resumed ? undefined : offerLoginRecall(context)));
 
   // Toggle on/off.
