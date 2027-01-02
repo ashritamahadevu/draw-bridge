@@ -117,13 +117,13 @@ describe("the model writes the question", () => {
     const gate = startGate(ctx);
     const panel = await openPanel();
     assert.equal(panel.questions()[0].questionText, MCQ_QUESTION.question);
-    panel.fromWebview({ type: "submit", selectedIndex: 0 });
+    panel.pick("5");
     await waitFor(() => panel.feedback().length > 0, 1000, "incorrect screen");
     assert.equal(panel.questions().at(-1)?.questionText, MCQ_QUESTION.question);
-    assert.deepEqual(panel.questions().at(-1)?.eliminated, [0]);
+    assert.deepEqual(panel.questions().at(-1)?.eliminated, [panel.slotOf("5")]);
     assert.equal(generateRequests().length, 1, "a miss should not ask for a new question");
     assert.deepEqual(panel.feedback().at(-1)?.explanations, [], "a retry is left, so nothing is given away");
-    panel.fromWebview({ type: "submit", selectedIndex: MCQ_QUESTION.correctIndex });
+    panel.pick("6");
     await waitFor(() => panel.feedback().some((item) => item.passed === true), 2000, "correct screen");
     assert.equal(gate.settled(), false, "a correct screen stays until it is dismissed");
     panel.fromWebview({ type: "next_question" });
@@ -136,7 +136,7 @@ describe("the model writes the question", () => {
     const ctx = fakeContext();
     const gate = startGate(ctx);
     const panel = await openPanel();
-    panel.fromWebview({ type: "submit", selectedIndex: 0 });
+    panel.pick("5");
     await waitFor(() => panel.feedback().some((item) => item.allowRetry === false), 1000, "final miss");
     assert.equal(panel.questions().length, 1, "a three-option question is not asked again");
     assert.deepEqual(panel.feedback().at(-1)?.explanations, [
@@ -205,7 +205,7 @@ describe("a missed open question", () => {
     await toTrace(panel);
     assert.equal(panel.questions().at(-1)?.goalLabel, "Code flow");
     assert.deepEqual([card().intervalDays, card().repetitions], [6, 2], "the open miss alone does not move the card");
-    panel.fromWebview({ type: "submit", selectedIndex: MCQ_QUESTION.correctIndex });
+    panel.pick("6");
     await waitFor(() => panel.feedback().at(-1)?.passed === true, 3000, "correct screen");
     assert.deepEqual(panel.feedback().at(-1)?.explanations, [
       { question: OPEN_QUESTION.question, text: OPEN_QUESTION.referenceAnswer },
@@ -231,9 +231,9 @@ describe("a missed open question", () => {
     assert.equal(panel.feedback().at(-1)?.allowNextQuestion, true);
     assert.deepEqual(panel.feedback().at(-1)?.explanations, [], "the trace on the same code is still to come");
     await toTrace(panel);
-    for (const selectedIndex of [0, 2]) {
+    for (const option of ["5", "123"]) {
       const before = panel.feedback().length;
-      panel.fromWebview({ type: "submit", selectedIndex });
+      panel.pick(option);
       await waitFor(() => panel.feedback().length > before, 3000, "wrong option");
     }
     assert.deepEqual(panel.feedback().at(-1)?.explanations, [

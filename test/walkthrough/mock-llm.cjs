@@ -3,9 +3,10 @@
 /**
  * In-process stand-in for the Ollama chat endpoint. It replaces
  * globalThis.fetch so nothing ever binds or connects to 127.0.0.1:11434.
- * Generation answers are fixed so tests know the right answers:
- *   multiple-choice: correctIndex 1
- *   ordering: items ["second", "first", "third"], correctOrder [1, 0, 2]
+ * Generation answers are fixed so tests know the right answers. The app shuffles
+ * them before they are shown, so tests find them by text:
+ *   multiple-choice: "B" is right
+ *   ordering: "first", "second", "third"
  *   free-text judge: passes when the answer contains "GOOD"
  */
 

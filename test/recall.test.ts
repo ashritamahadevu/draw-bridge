@@ -124,7 +124,7 @@ async function shown(count: number): Promise<(typeof panels)[number]> {
 async function answerRight(count: number): Promise<void> {
   const panel = await shown(count);
   const passes = panel.feedback().filter((item) => item.passed === true).length;
-  panel.fromWebview({ type: "submit", selectedIndex: 1 });
+  panel.pick("6");
   await until(() => panel.feedback().filter((item) => item.passed === true).length > passes, "the pass");
   panel.fromWebview({ type: "next_question" });
 }
@@ -351,7 +351,7 @@ test("a miss adds a follow-up, and closing after it still counts the miss", asyn
   await dueCard(context, target);
   const review = startRecall(context as never, target.cardId);
   const panel = await shown(1);
-  panel.fromWebview({ type: "submit", selectedIndex: 0 });
+  panel.pick("5");
   await until(() => panel.questions().length === 2, "the struck option");
   assert.equal(panel.questions()[1].progressTotal, 3);
   panel.dispose();
@@ -642,7 +642,7 @@ test("a missed open question is a slip when the trace after it is right, and for
     const miss = async (questions: number) => {
       const panel = await shown(questions);
       const before = panel.feedback().length;
-      panel.fromWebview({ type: "submit", selectedIndex: 0 });
+      panel.pick("5");
       await until(() => panel.feedback().length > before, "the miss");
       panel.fromWebview({ type: "next_question" });
     };

@@ -55,6 +55,39 @@ async function timed<T>(fn: () => Promise<T>): Promise<{ ms: number; value?: T; 
 const gen = (ctx: ReturnType<typeof fakeContext>, mode: "free-text" | "multiple-choice" = "free-text") =>
   generateQuestion({ context: ctx as never, snippet: SNIPPET, language: "javascript", mode });
 
+describe("the app decides where the answers go", () => {
+  /** Asks the model many times, and it always answers the same way. */
+  async function askOften(content: unknown, kind: "multiple-choice" | "ordering"): Promise<GeneratedQuestion[]> {
+    useOllama(server.base);
+    server.handler = () => ollamaReply(content);
+    const shown: GeneratedQuestion[] = [];
+    for (let i = 0; i < 80; i += 1) {
+      clearQuestionCache();
+      shown.push(await generateQuestion({ context: fakeContext() as never, snippet: SNIPPET, language: "javascript", mode: "multiple-choice", kind }));
+    }
+    return shown;
+  }
+
+  test("a model that always picks the same slot still gives every slot a turn", async () => {
+    const shown = await askOften(MCQ_QUESTION, "multiple-choice");
+    assert.ok(shown.every((question) => question.options?.[question.correctIndex ?? -1] === "6"));
+    assert.deepEqual([...new Set(shown.map((question) => question.correctIndex))].sort(), [0, 1, 2, 3]);
+  });
+
+  test("a model that does not shuffle the steps never gives a solved question", async () => {
+    const steps = ["one", "two", "three"];
+    const shown = await askOften({ ...MCQ_QUESTION, kind: "ordering", items: steps, correctOrder: [0, 1, 2] }, "ordering");
+    assert.ok(shown.every((question) => question.correctOrder?.map((index) => question.items?.[index]).join() === steps.join()));
+    assert.equal(new Set(shown.map((question) => question.items?.join())).size, 5, "every order but the solved one");
+  });
+
+  test("an order that repeats or skips a step is rejected", async () => {
+    for (const correctOrder of [[0, 0, 1], [1, 2, 3]]) {
+      await assert.rejects(askOften({ ...MCQ_QUESTION, kind: "ordering", items: ["one", "two", "three"], correctOrder }, "ordering"), /full correctOrder/);
+    }
+  });
+});
+
 const runJudge = (ctx: ReturnType<typeof fakeContext>, question: GeneratedQuestion = FREE_TEXT_QUESTION as GeneratedQuestion) =>
   judge({ context: ctx as never, snippet: SNIPPET, language: "javascript", question, studentAnswer: "It returns 6, the sum." });
 

@@ -148,21 +148,23 @@ const read = (abs) => {
     return undefined;
   }
 };
+/** The app shuffles the mock's options and steps, so answers are found by their text. */
+const orderOf = (msg, steps) => steps.map((step) => msg.items.indexOf(step));
 function correct(msg) {
   if (msg.kind === "multiple-choice") {
-    return { type: "submit", selectedIndex: 1 };
+    return { type: "submit", selectedIndex: msg.options.indexOf("B") };
   }
   if (msg.kind === "ordering") {
-    return { type: "submit", order: [1, 0, 2] };
+    return { type: "submit", order: orderOf(msg, ["first", "second", "third"]) };
   }
   return { type: "submit", answer: "GOOD it handles the main case and returns the result" };
 }
 function wrong(msg) {
   if (msg.kind === "multiple-choice") {
-    return { type: "submit", selectedIndex: 0 };
+    return { type: "submit", selectedIndex: msg.options.indexOf("A") };
   }
   if (msg.kind === "ordering") {
-    return { type: "submit", order: [2, 1, 0] };
+    return { type: "submit", order: orderOf(msg, ["third", "first", "second"]) };
   }
   return { type: "submit", answer: "something unrelated about the weather today" };
 }

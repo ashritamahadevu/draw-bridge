@@ -982,10 +982,12 @@ const reviewPhase2: Step = async ({ rec }) => {
     return;
   }
   const openEditor = () => vscode.window.visibleTextEditors.find((item) => item.document.uri.fsPath.endsWith("agent.js"));
-  type Shown = { kind?: string; goalLabel?: string };
+  type Shown = { kind?: string; goalLabel?: string; options?: string[]; items?: string[] };
   const shownQuestions = () => panel.posted.filter((message) => message.type === "showQuestion") as Shown[];
   const answer = (question: Shown) =>
-    send(panel, question.kind === "ordering" ? { type: "submit", order: [0, 1, 2] } : { type: "submit", selectedIndex: 1 });
+    send(panel, question.kind === "ordering"
+      ? { type: "submit", order: ["start at zero", "add each price", "round"].map((step) => question.items?.indexOf(step)) }
+      : { type: "submit", selectedIndex: question.options?.indexOf("the total") });
   const first = await maybeWait(() => shownQuestions()[0], 10_000);
   // The first check already traced this function, so the review starts with its purpose, from memory.
   rec.check(first?.goalLabel === "Purpose", "the review moves on to a new goal", String(first?.goalLabel));

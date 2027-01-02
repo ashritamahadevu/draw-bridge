@@ -1,3 +1,4 @@
+import { shuffle, shuffleSteps } from "../shuffle";
 import type { GeneratedQuestion } from "../types";
 import { analyzeFile } from "./analyze";
 import { chooseChunk, type ChunkChoice, type LearnerPreferences } from "./chunkPolicy";
@@ -31,21 +32,9 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/** Fisher-Yates. `answer[sourceIndex]` is where that item landed. */
-function shuffleStable<T>(items: readonly T[], seed: string): { items: T[]; answer: number[] } {
-  const rng = mulberry32(fnv1a32(seed));
-  const tagged = items.map((item, index) => ({ item, index }));
-  for (let i = tagged.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(rng() * (i + 1));
-    const swap = tagged[i];
-    tagged[i] = tagged[j];
-    tagged[j] = swap;
-  }
-  const answer = items.map((_, sourceIndex) => tagged.findIndex((entry) => entry.index === sourceIndex));
-  return {
-    items: tagged.map((entry) => entry.item),
-    answer,
-  };
+/** The same function always gets the same shuffle. */
+function seeded(unit: UnitFact): () => number {
+  return mulberry32(fnv1a32(`${unit.file}:${unit.unit}`));
 }
 
 function countPhrase(count: number, singular: string, plural: string): string {
@@ -75,9 +64,9 @@ function findUnit(units: UnitFact[], slot: PlanSlot): UnitFact | undefined {
 
 function choiceQuestion(slot: PlanSlot, unit: UnitFact, prompt?: string): LocalQuestion {
   const truth = shapePhrase(unit);
-  const shuffled = shuffleStable(
+  const shuffled = shuffle(
     [truth, wrongBranchPhrase(unit), wrongRecursionPhrase(unit), MARKUP_OPTION],
-    `${unit.file}:${unit.unit}`,
+    seeded(unit),
   );
   return {
     type: "multiple_choice",
@@ -95,7 +84,7 @@ function choiceQuestion(slot: PlanSlot, unit: UnitFact, prompt?: string): LocalQ
 function orderingQuestion(slot: PlanSlot, unit: UnitFact): LocalQuestion {
   const fromCalls = unit.calls.length >= 2;
   const source = fromCalls ? unit.calls.slice(0, 3) : STEP_OPTIONS;
-  const shuffled = shuffleStable(source, `${unit.file}:${unit.unit}`);
+  const shuffled = shuffleSteps(source, seeded(unit));
   return {
     type: "ordering",
     prompt: fromCalls

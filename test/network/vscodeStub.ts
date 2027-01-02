@@ -167,6 +167,20 @@ export class FakePanel {
     this.receiver?.(m);
   }
 
+  /** Where an option or step sits on the question last shown. The app shuffles them. */
+  slotOf(text: string): number {
+    const shown = this.questions().at(-1) as { options?: string[]; items?: string[] } | undefined;
+    const slot = [...(shown?.options ?? []), ...(shown?.items ?? [])].indexOf(text);
+    if (slot < 0) {
+      throw new Error("Not on the question: " + text);
+    }
+    return slot;
+  }
+
+  pick(option: string): void {
+    this.fromWebview({ type: "submit", selectedIndex: this.slotOf(option) });
+  }
+
   questions(): WebviewMessage[] {
     return this.toWebview.filter((m) => m.type === "showQuestion");
   }

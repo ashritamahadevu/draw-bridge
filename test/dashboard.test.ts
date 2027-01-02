@@ -341,7 +341,7 @@ test("ordinary quiz captures scores, walkthrough bypass is unscored, and new que
   };
   await wait(() => panels.length === 1); panels[0].fromWebview({ type: "ready" });
   await wait(() => panels[0].questions().length === 1);
-  panels[0].fromWebview({ type: "submit", selectedIndex: 1 });
+  panels[0].pick("6");
   await wait(() => panels[0].feedback().some(item => (item as { passed?: boolean }).passed === true));
   panels[0].fromWebview({ type: "next_question" });
   assert.equal(await gate, true);
@@ -369,7 +369,7 @@ test("ordinary quiz captures scores, walkthrough bypass is unscored, and new que
   await new Promise(r => setImmediate(r));
   panels[2].fromWebview({ type: "next_question" });
   await wait(() => panels[2].questions().length === 2);
-  panels[2].fromWebview({ type: "submit", selectedIndex: 1 });
+  panels[2].pick("6");
   await wait(() => panels[2].feedback().some(item => (item as { passed?: boolean }).passed === true));
   panels[2].fromWebview({ type: "next_question" });
   assert.equal(await followupGate, true);
@@ -497,20 +497,20 @@ const debugQuestion: GeneratedQuestion = {
 };
 
 for (const [question, submit, expectedScore] of [
-  [MCQ_QUESTION, { type: "submit", selectedIndex: 0 }, 0],
-  [orderingQuestion, { type: "submit", order: [0, 2, 1] }, 2 / 3],
-  [FREE_TEXT_QUESTION, { type: "submit", answer: "It concatenates the items into a string." }, 0.5],
-  [debugQuestion, { type: "submit" }, 0],
-] as [GeneratedQuestion, Record<string, unknown> & { type: string }, number][]) {
+  [MCQ_QUESTION, (panel) => ({ type: "submit", selectedIndex: panel.slotOf("5") }), 0],
+  [orderingQuestion, (panel) => ({ type: "submit", order: ["one", "three", "two"].map((step) => panel.slotOf(step)) }), 2 / 3],
+  [FREE_TEXT_QUESTION, () => ({ type: "submit", answer: "It concatenates the items into a string." }), 0.5],
+  [debugQuestion, () => ({ type: "submit" }), 0],
+] as [GeneratedQuestion, (panel: (typeof panels)[number]) => Record<string, unknown> & { type: string }, number][]) {
   test(`${question.kind}: wrong answer then Next Question preserves failure, score, and memory before passing`, async t => {
     const f = await captureFixture(t, question);
     const editor = question.kind === "debug" ? debugEditor(original) : undefined;
     const gate = runComprehensionGate(original, f.context as never, "javascript", { source: "agent", filePath: "/project/app.ts" });
     await waitUntil(() => panels.length === 1); panels[0].fromWebview({ type: "ready" });
-    await waitUntil(() => panels[0].questions().length === 1); panels[0].fromWebview(submit);
+    await waitUntil(() => panels[0].questions().length === 1); panels[0].fromWebview(submit(panels[0]));
     if (question.kind === "multiple-choice") {
       await waitUntil(() => panels[0].feedback().length > 0);
-      assert.deepEqual((panels[0].questions().at(-1) as { eliminated?: number[] }).eliminated, [0]);
+      assert.deepEqual((panels[0].questions().at(-1) as { eliminated?: number[] }).eliminated, [panels[0].slotOf("5")]);
     } else {
       await waitUntil(() => panels[0].feedback().length > 0);
       panels[0].fromWebview({ type: "next_question" });
@@ -521,7 +521,7 @@ for (const [question, submit, expectedScore] of [
       assert.equal(failed[0].outcome, "fail"); assert.equal(failed[0].score, expectedScore);
     }
     if (editor) assert.equal(editor.document.getText(), original);
-    panels[0].fromWebview({ type: "submit", selectedIndex: 1 });
+    panels[0].pick("6");
     await waitUntil(() => panels[0].feedback().some(item => (item as { passed?: boolean }).passed === true));
     panels[0].fromWebview({ type: "next_question" });
     assert.equal(await gate, true);
@@ -638,7 +638,7 @@ test("failed follow-up generation leaves the wrong answer unrecorded", async t =
   await f.sync();
   assert.equal(f.backend.database.history().length, 1);
   assert.equal(f.backend.database.history()[0].outcome, "fail");
-  panels[0].fromWebview({ type: "submit", selectedIndex: 1 });
+  panels[0].pick("6");
   await waitUntil(() => panels[0].feedback().some(item => (item as { passed?: boolean }).passed === true));
   panels[0].fromWebview({ type: "next_question" });
   assert.equal(await gate, true);
@@ -866,7 +866,7 @@ test("a three-option multiple-choice miss is a fail with score 0", async t => {
   const gate = runComprehensionGate(original, f.context as never, "javascript", { source: "agent", filePath: "/project/app.ts" });
   await waitUntil(() => panels.length === 1); panels[0].fromWebview({ type: "ready" });
   await waitUntil(() => panels[0].questions().length === 1);
-  panels[0].fromWebview({ type: "submit", selectedIndex: 0 });
+  panels[0].pick("5");
   await waitUntil(() => panels[0].feedback().some(item => (item as { allowRetry?: boolean }).allowRetry === false));
   panels[0].fromWebview({ type: "next_question" });
   assert.equal(await gate, false);

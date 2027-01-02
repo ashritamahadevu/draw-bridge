@@ -5,6 +5,7 @@ import { getApiKey } from "./secrets";
 import { getModel, getNonCriticalPassFraction, getProvider } from "./state";
 import { plantFallbackBug } from "./debugCode";
 import { canRunDebugLocally, criteriaFromCases, parseDebugCases, retainSatisfiedCases } from "./debugRun";
+import { shuffleAnswers } from "./shuffle";
 import { canonicalTags } from "./sizing/concepts";
 import { isOpenGoal } from "./sizing/goals";
 import type {
@@ -309,7 +310,7 @@ export function parseGeneratedPayload(
     const correctOrder = Array.isArray(obj.correctOrder)
       ? obj.correctOrder.filter((item): item is number => typeof item === "number")
       : [];
-    if (items.length < 2 || correctOrder.length !== items.length) {
+    if (items.length < 2 || correctOrder.length !== items.length || items.some((_, index) => !correctOrder.includes(index))) {
       throw new Error("Ordering question needs items and a full correctOrder.");
     }
     return {
@@ -434,6 +435,7 @@ ${avoid.map((question) => "- " + question.replace(/\s+/g, " ").trim().slice(0, 3
 ${ask}
 Do not invent pathological inputs (NaN, malformed types, impossible states) or ask for the exact internal object passed to a helper unless that edge case is the point of the snippet.
 The question must be answerable in a sentence or two after reading the code. Never leak the answer in the question text.
+The app shuffles options and steps. Never refer to one by its letter, number, or position, and never write an option that refers to other options, such as "all of the above".
 If the snippet cannot yield a single verifiable answer (unknown external state, ambiguity, nondeterminism), set "flagged": true.
 ${CONCEPT_TAG_DEFINITIONS}
 
@@ -453,7 +455,7 @@ Rubric authoring (free-text only): ship 1-3 atomic criteria. One critical criter
 Choose the one question kind that best checks whether the student understands this snippet. Allowed kinds: ${kinds}.
 Return STRICT JSON only for the kind you chose.
 - multiple-choice: "kind", "question", "referenceAnswer", "criteria": [], "options" (3-4 strings), "correctIndex", "conceptTags", "flagged"
-- ordering: "kind", "question", "referenceAnswer", "items" (shuffled steps), "correctOrder" (indexes of items in the right order), "conceptTags", "flagged"
+- ordering: "kind", "question", "referenceAnswer", "items" (3 or more shuffled steps), "correctOrder" (indexes of items in the right order), "conceptTags", "flagged"
 - free-text: "kind", "question", "referenceAnswer", "criteria" (1-3 atomic criteria), "conceptTags", "flagged"
 - debug: "kind", "question", "referenceAnswer", "buggyCode" with ONE small behavior bug, "cases" (2-4 cases the original code satisfies), "criteria", "conceptTags", "flagged"
 
@@ -489,7 +491,7 @@ ${code}
   if (mode === "ordering") {
     return `${sharedRules}
 
-Generate ONE ordering question. Shuffle the steps in "items". "correctOrder" is the indexes of items in the right order.
+Generate ONE ordering question with 3 or more steps. Shuffle the steps in "items". "correctOrder" is the indexes of items in the right order.
 Return STRICT JSON only:
 {
   "kind": "ordering",
@@ -1076,7 +1078,7 @@ async function runGenerateOnce(
     0.2,
     true,
   );
-  const parsed = withFocus(parseGeneratedPayload(raw, choosing ? "choose" : (params.kind ?? params.mode)), params);
+  const parsed = shuffleAnswers(withFocus(parseGeneratedPayload(raw, choosing ? "choose" : (params.kind ?? params.mode)), params));
   if (choosing && params.allowedKinds && !params.allowedKinds.includes(parsed.kind)) {
     throw new Error("Model chose a question kind this preset does not allow.");
   }
